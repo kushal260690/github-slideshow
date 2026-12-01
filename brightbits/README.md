@@ -6,7 +6,7 @@ Open `index.html` in a browser (or visit `/brightbits/` on GitHub Pages). There'
 
 ## Features
 
-- **Growth-plan quiz**: age → goals → topics → biggest obstacle → three agree/disagree statements → daily time → name. It ends with a 4-week plan (ideas per day, a progress curve and a weekly roadmap) and then the Pro offer.
+- **Growth-plan quiz**: a three-section funnel (Profile, Personality, Personalize) modelled on Deepstash's web flow. It asks for age group, goals, topics, what frustrates you about learning, three agree/disagree statements, learning styles, big-picture or detail-oriented, best time of day, four book Yes/No cards, reasons for growing now, daily time, and your name and buddy. Answers get a short feedback card, and buddy screens sit between sections. A "crafting your plan" screen pauses for two quick questions, then a "Your growth plan is ready" checklist, an account step and the Pro offer.
 - **Learning buddy**: you pick a colour and name during the quiz, and it starts as an egg. It hatches when you first hit your daily goal, then evolves with your streak: Hatchling (1 day), Sprout (3), Scholar (7), Explorer (14), Sage (30) and Legend (100). Its mood follows your day (happy, excited, sleepy, or sad after a missed day), it talks in speech bubbles, and it appears in the Me tab. Forms you reach are yours to keep.
 - **XP, levels and sparks 💎**: reading, stashing, liking, journeys and quizzes earn XP. Levelling up pays sparks and unlocks colours and outfits (party hat, beanie, headphones, cape, halo…) in the buddy's wardrobe.
 - **Daily quests**: three a day (reading is always one), each claimed for sparks, with a bonus chest for finishing all three.
@@ -70,7 +70,7 @@ It works on any host with a persistent disk, such as Fly.io, Render or Railway. 
 
 | Path | Purpose |
 | --- | --- |
-| `index.html`, `styles.css` | Shell, tab bar, mobile-first light and dark styles |
+| `index.html`, `styles.css` | Shell, tab bar, calm mobile-first light and dark styles (warm grey ground, white cards, charcoal buttons, one teal accent) |
 | `data.js` | Seed catalogue: topics, goals, curators, sources, journeys, plans, 42 ideas (original summaries). Shared with the server. |
 | `app.js` | Hash router, views, onboarding, reader, local state, game layer (XP, quests, freezes, celebrations) |
 | `buddy.js` | The buddy's SVG artwork for every stage, mood and outfit, plus confetti |

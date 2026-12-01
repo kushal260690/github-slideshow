@@ -17,7 +17,7 @@
   function defaultState() {
     return {
       onboarded: false,
-      profile: { name: "", age: "", goals: [], topics: [], challenge: "", minutes: 10, answers: {} },
+      profile: { name: "", age: "", goals: [], topics: [], challenge: "", minutes: 10, answers: {}, styles: [], picture: "", energy: "", reasons: [], books: {} },
       stashes: [
         { id: "st-fav", name: "Favourites", emoji: "⭐", ideaIds: [] },
         { id: "st-later", name: "Read later", emoji: "🔖", ideaIds: [] }
@@ -187,7 +187,7 @@
   function forYou() {
     var topics = myTopics(), rnd = seeded("fy" + dayKey() + topics.join()), read = readSet();
     return allIdeas().map(function (i) {
-      var score = rnd() * (topics.indexOf(i.topic) >= 0 ? 1 : 0.4) * (read[i.id] ? 0.5 : 1);
+      var score = rnd() * (topics.indexOf(i.topic) >= 0 ? 1 : 0.4) * (read[i.id] ? 0.5 : 1) * ((state.profile.books || {})[i.source] ? 1.4 : 1);
       return [score, i];
     }).sort(function (a, b) { return b[0] - a[0]; }).map(function (x) { return x[1]; });
   }
@@ -474,18 +474,85 @@
   function stopSpeak() { speaking = null; if (canSpeak()) speechSynthesis.cancel(); }
 
   // ---------- Onboarding (growth-plan quiz) ----------
-  var ob = { step: 0, draft: null };
-  var AGES = ["18–24", "25–34", "35–44", "45–54", "55+"];
-  var STATEMENTS = [
-    { id: "unfinished", text: "I often start things but struggle to finish them." },
-    { id: "scroll", text: "I spend more time scrolling than I'd like to." },
-    { id: "learn", text: "I want to learn more, but long books feel like a big commitment." }
+  // A sectioned funnel: Profile → Personality → Personalize, with feedback cards after answers
+  // and short buddy screens between sections.
+  var ob = { step: 0, draft: null, bookIdx: 0, pause: null };
+  var SECTIONS = ["Profile", "Personality", "Personalize"];
+  var STEPS = [
+    { id: "welcome" },
+    { id: "age", section: 0 },
+    { id: "hello", section: 0, inter: true },
+    { id: "goals", section: 0 },
+    { id: "topics", section: 0 },
+    { id: "topicsYay", section: 0, inter: true },
+    { id: "frustration", section: 1 },
+    { id: "s_unfinished", section: 1, statement: "unfinished" },
+    { id: "styles", section: 1 },
+    { id: "stylesYay", section: 1, inter: true },
+    { id: "s_scroll", section: 1, statement: "scroll" },
+    { id: "picture", section: 1 },
+    { id: "s_decide", section: 1, statement: "decide" },
+    { id: "energy", section: 1 },
+    { id: "books", section: 2 },
+    { id: "booksYay", section: 2, inter: true },
+    { id: "reasons", section: 2 },
+    { id: "minutes", section: 2 },
+    { id: "name", section: 2 },
+    { id: "craft" },
+    { id: "ready" },
+    { id: "signup" }
   ];
-  var CHALLENGES = [
-    { id: "time", label: "Not enough time", emoji: "⏰" },
-    { id: "focus", label: "Staying focused", emoji: "📱" },
-    { id: "overwhelm", label: "Too much information", emoji: "🌊" },
-    { id: "motivation", label: "Staying motivated", emoji: "🔋" }
+  function stepIdx(id) { for (var i = 0; i < STEPS.length; i++) if (STEPS[i].id === id) return i; return 0; }
+  function curStep() { return typeof ob.step === "number" ? STEPS[ob.step] : { id: ob.step }; }
+
+  var AGES = ["18–24", "25–34", "35–44", "45–54", "55+"];
+  var STATEMENTS = {
+    unfinished: { text: "I often start things but struggle to finish them.",
+      yes: { t: "You're in good company.", d: "Most people feel this way sometimes. Small daily wins are how we'll change it.", e: "🤝" },
+      no: { t: "Great follow-through.", d: "We'll keep sessions short so finishing stays easy.", e: "💪" } },
+    scroll: { text: "I spend more time scrolling than I'd like to.",
+      yes: { t: "Let's swap the scroll.", d: "Your daily ideas take less time than a coffee break and leave you with something worth keeping.", e: "☕" },
+      no: { t: "Nice discipline.", d: "We'll make the minutes you do spend count.", e: "🎯" } },
+    decide: { text: "I often find it hard to make decisions quickly.",
+      yes: { t: "Decision paralysis is real.", d: "We'll introduce frameworks that make choices clearer and faster.", e: "🧭" },
+      no: { t: "Decisive minds, welcome.", d: "We'll add ideas on judgement and bias to keep your calls sharp.", e: "⚖️" } }
+  };
+  var FRUSTRATIONS = [
+    { id: "overwhelm", emoji: "🌊", label: "Information overload", fb: { t: "Less, but better.", d: "Each day you get a handful of ideas, not a firehose.", e: "🌿" } },
+    { id: "focus", emoji: "📱", label: "Notifications and distraction", fb: { t: "Calm by design.", d: "Short, focused sessions with nothing to scroll past.", e: "🔕" } },
+    { id: "time", emoji: "⏰", label: "No time for long content", fb: { t: "Made for busy days.", d: "Each idea takes about a minute to read.", e: "⏱️" } },
+    { id: "forget", emoji: "🧠", label: "Forgetting what I read", fb: { t: "We'll help it stick.", d: "Quick recall quizzes and stashes bring ideas back when it matters.", e: "📌" } },
+    { id: "unclear", emoji: "🧭", label: "Unclear what to learn next", fb: { t: "We'll guide you.", d: "Guided journeys give you a clear next step every day.", e: "🗺️" } },
+    { id: "boring", emoji: "📚", label: "Books feel long and slow", fb: { t: "The best parts, first.", d: "Key ideas from whole books in a few minutes.", e: "✨" } }
+  ];
+  var STYLES = [
+    { id: "summaries", emoji: "📝", label: "Quick text summaries" },
+    { id: "audio", emoji: "🎧", label: "Listening on the go" },
+    { id: "practical", emoji: "✅", label: "Practical, step-by-step" },
+    { id: "stories", emoji: "📖", label: "Stories and examples" },
+    { id: "visual", emoji: "👁️", label: "Visual explanations" },
+    { id: "bites", emoji: "🧩", label: "Bite-sized chunks" }
+  ];
+  var PICTURE = [
+    { id: "big", emoji: "🔭", label: "Big-picture", fb: { t: "You like to connect the dots.", d: "We'll show how ideas from psychology apply to work, money and family life.", e: "🔗" } },
+    { id: "detail", emoji: "🔍", label: "Detail-oriented", fb: { t: "You like to go deep.", d: "We'll favour practical ideas you can use straight away.", e: "🛠️" } }
+  ];
+  var ENERGY = [
+    { id: "morning", emoji: "☕", label: "Morning coffee", fb: { t: "Morning minds are fresh minds.", d: "We'll have an idea ready to set the tone for your day.", e: "🌅" } },
+    { id: "commute", emoji: "🚆", label: "During my commute", fb: { t: "Travel time, well spent.", d: "One-minute reads and audio fit any journey.", e: "🎧" } },
+    { id: "lunch", emoji: "🥪", label: "Lunch break", fb: { t: "A midday reset.", d: "A few ideas over lunch beats another scroll.", e: "🍃" } },
+    { id: "evening", emoji: "🛋️", label: "In the evening", fb: { t: "Wind down with ideas.", d: "Calm, reflective reads to end the day.", e: "🌙" } }
+  ];
+  var REASONS = [
+    { id: "promotion", emoji: "📈", label: "Getting a promotion" },
+    { id: "business", emoji: "🚀", label: "Starting or growing a business" },
+    { id: "leading", emoji: "🧭", label: "Leading a team" },
+    { id: "relationships", emoji: "❤️", label: "Stronger relationships" },
+    { id: "parenting", emoji: "👨‍👩‍👧", label: "Parenting" },
+    { id: "health", emoji: "🌿", label: "Health and energy" },
+    { id: "money", emoji: "💰", label: "A financial milestone" },
+    { id: "retirement", emoji: "🏖️", label: "Planning for retirement" },
+    { id: "change", emoji: "🔄", label: "A major life change" }
   ];
   var MINUTES = [
     { v: 5, label: "5 min / day", sub: "Casual" },
@@ -493,99 +560,172 @@
     { v: 15, label: "15 min / day", sub: "Serious" },
     { v: 20, label: "20+ min / day", sub: "Intense" }
   ];
-  // Steps: 0 welcome, 1 age, 2 goals, 3 topics, 4 challenge, 5-7 statements, 8 minutes, 9 name, 10 building, 11 plan
-  var OB_LAST_Q = 9;
+  var TOPIC_YAY = {
+    productivity: "Productivity is where small changes add up fastest. We'll start with habits you can try today.",
+    mindfulness: "A calmer mind makes everything else easier. We'll mix in short, practical tools for stress.",
+    psychology: "Understanding how your mind works pays off everywhere. Expect a few eye-openers.",
+    money: "Money habits compound like interest. We'll keep it jargon-free and practical.",
+    communication: "Better conversations improve work and home. We'll focus on what you can use this week.",
+    health: "Energy is the foundation for everything else. We'll keep it simple and doable.",
+    leadership: "Good leaders keep learning. We'll bring ideas you can use with your team.",
+    creativity: "Creativity is a skill, not a gift. We'll help you practise it a little each day."
+  };
+
+  function choiceList(kind, items, selected, multi) {
+    return '<div class="options">' + items.map(function (o) {
+      var sel = multi ? selected.indexOf(o.id) >= 0 : selected === o.id;
+      return optBtn(kind, o.id, o.emoji, o.label, sel, multi);
+    }).join("") + "</div>";
+  }
+  function feedbackCard(fb) {
+    return fb ? '<div class="feedback-card" role="status"><b>' + esc(fb.t) + '</b><span class="emo">' + fb.e + "</span><p>" + esc(fb.d) + "</p></div>" : "";
+  }
+  function cta(label, enabled) {
+    return '<div class="spacer"></div><div class="ob-cta"><button class="btn block" data-act="ob-next"' + (enabled === false ? " disabled" : "") + ">" + (label || "Continue") + "</button></div>";
+  }
+  function obHeader(step) {
+    var back = ob.step > 0 && step.id !== "craft" ? '<button class="back" data-act="ob-back">← Back</button>' : "<span></span>";
+    var h = '<div class="ob-head">' + back + '<span class="brand"><span class="dot">✦</span>Brightbits</span><span></span></div>';
+    if (step.section === undefined) return h;
+    var segs = SECTIONS.map(function (name, si) {
+      var idxs = STEPS.map(function (x, i) { return x.section === si ? i : -1; }).filter(function (i) { return i >= 0; });
+      var first = idxs[0], last = idxs[idxs.length - 1];
+      var frac = ob.step > last ? 1 : ob.step < first ? 0 : (ob.step - first) / (last - first + 1);
+      return '<div class="seg ' + (ob.step > last ? "done" : si === step.section ? "active" : "") + '"><i style="width:' + Math.round(frac * 100) + '%"></i></div>';
+    }).join("");
+    return h + '<div class="seg-progress" aria-label="Section ' + (step.section + 1) + " of 3: " + SECTIONS[step.section] + '">' + segs + '</div><div class="ob-label">' + SECTIONS[step.section] + "</div>";
+  }
+  function obBooks(p) {
+    var mine = p.topics.length ? p.topics : ["productivity", "psychology"];
+    var list = D.sources.filter(function (s) { return mine.indexOf(s.topic) >= 0; });
+    D.sources.forEach(function (s) { if (list.length < 4 && list.indexOf(s) < 0) list.push(s); });
+    return list.slice(0, 4);
+  }
 
   function renderOnboarding() {
-    if (!ob.draft) ob.draft = JSON.parse(JSON.stringify(state.profile));
-    var p = ob.draft, s = ob.step, html = "";
-    var top = s > 0 && s <= OB_LAST_Q
-      ? '<div class="ob-top"><button class="icon-btn" data-act="ob-back" aria-label="Back">←</button>' +
-        '<div class="progress"><i style="width:' + Math.round((s / OB_LAST_Q) * 100) + '%"></i></div>' +
-        '<span class="small muted">' + s + "/" + OB_LAST_Q + "</span></div>"
-      : "";
+    if (!ob.draft) {
+      ob.draft = JSON.parse(JSON.stringify(state.profile));
+      ["styles", "reasons"].forEach(function (k) { if (!Array.isArray(ob.draft[k])) ob.draft[k] = []; });
+      if (!ob.draft.books || typeof ob.draft.books !== "object") ob.draft.books = {};
+    }
+    var p = ob.draft, step = curStep(), id = step.id, html = "";
+    var body = function (inner) { return '<div class="ob-step ob-body">' + inner + "</div>"; };
 
-    if (s === 0) {
-      html = '<div class="hero ob-step"><div class="welcome-buddies">' + BB.svg({ stage: 1, color: "bubblegum", size: 86, mood: "happy" }) + BB.svg({ stage: 3, color: "sky", size: 120, mood: "excited" }) + BB.svg({ stage: 6, color: "grape", size: 96, mood: "happy" }) + "</div>" +
-        '<h1>Get smarter in 10 minutes a day</h1>' +
-        '<p class="muted">Big ideas from books, articles and podcasts, boiled down to 1-minute reads and arranged into a growth plan built around your goals.</p>' +
-        '<div class="stack">' + D.topics.slice(0, 6).map(function (t) { return '<span class="pill">' + t.emoji + " " + t.name + "</span>"; }).join("") + "</div>" +
-        '<button class="btn block" data-act="ob-next">Build my growth plan</button>' +
-        '<p class="small muted" style="margin-top:14px">🥚 Hatch a learning buddy and grow it with your streak</p>' +
-        (API.online ? '<p><button class="link-btn" data-act="show-login">I already have an account</button></p>' : "") + "</div>";
-    } else if (s === 1) {
-      html = '<div class="ob-step"><h1>How old are you?</h1><p class="lead">We use this to pick ideas that fit your stage of life.</p><div class="options">' +
-        AGES.map(function (a) { return optBtn("age", a, "🙂", a, p.age === a, false); }).join("") + "</div></div>";
-    } else if (s === 2) {
-      html = '<div class="ob-step"><h1>What do you want to work on?</h1><p class="lead">Pick all that apply.</p><div class="options">' +
-        D.goals.map(function (g) { return optBtn("goal", g.id, g.emoji, g.label, p.goals.indexOf(g.id) >= 0, true); }).join("") +
-        '</div><div class="sticky-cta"><button class="btn block" data-act="ob-next"' + (p.goals.length ? "" : " disabled") + ">Continue</button></div></div>";
-    } else if (s === 3) {
-      if (!p.topics.length) {
-        p.goals.forEach(function (gid) {
-          byId(D.goals, gid).topics.forEach(function (t) { if (p.topics.indexOf(t) < 0) p.topics.push(t); });
-        });
+    if (id === "welcome") {
+      html = '<div class="ob-step ob-body welcome"><div class="ob-head"><span></span><span class="brand"><span class="dot">✦</span>Brightbits</span><span></span></div>' +
+        '<h1 style="margin-top:18px">Swap <s>scrolling</s><br>for <span class="hl">learning</span></h1>' +
+        '<p class="muted" style="text-align:center">Key ideas from the best books, articles and podcasts, in one-minute reads, arranged into a plan around your goals.</p>' +
+        '<div class="welcome-buddies">' + BB.svg({ stage: 1, color: "mint", size: 84 }) + BB.svg({ stage: 3, color: "sky", size: 120, mood: "excited" }) + BB.svg({ stage: 5, color: "mango", size: 96 }) + "</div>" +
+        '<p class="quote">“Ten minutes a day, and a buddy that grows with you.”</p>' +
+        '<div class="spacer"></div><div class="ob-cta"><button class="btn block accent" data-act="ob-next">Build my growth plan</button>' +
+        (API.online ? '<p style="text-align:center;margin:8px 0 0"><button class="link-btn" data-act="show-login">I already have an account</button></p>' : "") + "</div></div>";
+      $app.innerHTML = html;
+      return;
+    }
+    if (id === "age") {
+      html = body('<h1>What\'s your age group?</h1><p class="lead">We pick ideas that fit your stage of life.</p><div class="tile-grid">' +
+        AGES.map(function (a, i) {
+          return '<button class="age-tile ' + (p.age === a ? "sel" : "") + '" data-act="pick" data-kind="age" data-id="' + a + '"' + (i === 4 ? ' style="grid-column:1/-1;min-height:96px"' : "") + ">" +
+            (i < 4 ? BB.svg({ stage: i + 1, color: ["mint", "sky", "mango", "grape"][i], size: 66 }) : "") + "<span>Age " + a + "</span></button>";
+        }).join("") + "</div>");
+    } else if (step.inter) {
+      var t = "", d = "", mood = "excited", st = 2, extra = "";
+      if (id === "hello") { t = "Glad you're here!"; d = "I'm your learning buddy. A few quick questions and I'll build a plan around you."; st = 1; mood = "happy"; }
+      if (id === "topicsYay") { t = "Smart choice!"; d = TOPIC_YAY[p.topics[0]] || "We'll build your plan around what matters to you."; st = 3; }
+      if (id === "stylesYay") { t = "We'll match your style."; d = "Quick summaries, stories or audio: every idea takes about a minute. No marathon sessions required."; st = 3; mood = "happy"; }
+      if (id === "booksYay") {
+        var liked = obBooks(p).filter(function (b) { return p.books[b.id]; });
+        t = liked.length ? "Great taste!" : "Noted!";
+        d = liked.length ? "We'll start you with ideas from " + liked.map(function (b) { return "“" + b.title + "”"; }).slice(0, 2).join(" and ") + ", then widen your horizons." : "We'll show you a wider mix until we learn what you enjoy.";
+        st = 4;
       }
-      html = '<div class="ob-step"><h1>Pick your topics</h1><p class="lead">We pre-selected a few based on your goals. Choose at least 2.</p><div class="options grid2">' +
-        D.topics.map(function (t) { return optBtn("topic", t.id, t.emoji, t.name, p.topics.indexOf(t.id) >= 0, true); }).join("") +
-        '</div><div class="sticky-cta"><button class="btn block" data-act="ob-next"' + (p.topics.length >= 2 ? "" : " disabled") + ">Continue</button></div></div>";
-    } else if (s === 4) {
-      html = '<div class="ob-step"><h1>What gets in the way most?</h1><p class="lead">We\'ll shape your plan around it.</p><div class="options">' +
-        CHALLENGES.map(function (c) { return optBtn("challenge", c.id, c.emoji, c.label, p.challenge === c.id, false); }).join("") + "</div></div>";
-    } else if (s >= 5 && s <= 7) {
-      var st = STATEMENTS[s - 5], val = p.answers[st.id];
-      html = '<div class="ob-step"><p class="small muted">Do you agree with this statement?</p><div class="statement">“' + esc(st.text) + '”</div>' +
-        '<div class="scale">' + ["😣", "🙁", "😐", "🙂", "😄"].map(function (e, i) {
-          return '<button data-act="answer" data-id="' + st.id + '" data-v="' + (i + 1) + '" class="' + (val === i + 1 ? "sel" : "") + '" aria-label="' + (i + 1) + ' of 5">' + e + "</button>";
-        }).join("") + '</div><div class="scale-legend"><span>Strongly disagree</span><span>Strongly agree</span></div></div>';
-    } else if (s === 8) {
-      html = '<div class="ob-step"><h1>How much time can you give it?</h1><p class="lead">Each idea takes about a minute to read. You can change this later.</p><div class="options">' +
+      html = body('<div class="interstitial">' + BB.svg({ stage: st, color: state.buddy.color, size: 190, mood: mood }) + "<h1>" + esc(t) + "</h1><p>" + esc(d) + "</p></div>" + extra + cta("Continue"));
+    } else if (id === "goals") {
+      html = body("<h1>What do you want to work on?</h1><p class=\"lead\">Pick all that apply.</p>" +
+        choiceList("goal", D.goals, p.goals, true) + cta("Continue", p.goals.length > 0));
+    } else if (id === "topics") {
+      if (!p.topics.length) p.goals.forEach(function (gid) { byId(D.goals, gid).topics.forEach(function (tp) { if (p.topics.indexOf(tp) < 0) p.topics.push(tp); }); });
+      html = body('<h1>Choose the topics you\'d like to grow in</h1><p class="lead">Pick at least two. You can change them any time.</p><div class="options grid2">' +
+        D.topics.map(function (tp) { return optBtn("topic", tp.id, tp.emoji, tp.name, p.topics.indexOf(tp.id) >= 0, true); }).join("") + "</div>" + cta("Continue", p.topics.length >= 2));
+    } else if (id === "frustration") {
+      var fr = byId(FRUSTRATIONS, p.challenge);
+      html = body("<h1>What frustrates you most about learning today?</h1>" + choiceList("frustration", FRUSTRATIONS, p.challenge, false) + feedbackCard(fr && fr.fb) + cta("Continue", !!fr));
+    } else if (step.statement) {
+      var sd = STATEMENTS[step.statement], val = p.answers[step.statement];
+      html = body('<p class="lead" style="margin-bottom:4px">Do you agree with this statement?</p><h1>“' + esc(sd.text) + '”</h1><div class="spacer"></div>' +
+        (val ? feedbackCard(val >= 4 ? sd.yes : sd.no) : "") +
+        '<div class="scale">' + [1, 2, 3, 4, 5].map(function (n) {
+          return '<button data-act="answer" data-id="' + step.statement + '" data-v="' + n + '" class="' + (val === n ? "sel" : "") + '" aria-label="' + n + ' of 5">' + n + "</button>";
+        }).join("") + '</div><div class="scale-legend"><span>Don\'t agree</span><span>Agree</span></div>' +
+        '<div class="ob-cta"><button class="btn block" data-act="ob-next"' + (val ? "" : " disabled") + ">Continue</button></div>");
+    } else if (id === "styles") {
+      html = body("<h1>What learning styles work best for you?</h1><p class=\"lead\">Choose as many as you like.</p>" + choiceList("style", STYLES, p.styles, true) + cta("Continue", p.styles.length > 0));
+    } else if (id === "picture") {
+      var pc = byId(PICTURE, p.picture);
+      html = body("<h1>Are you a big-picture or detail-oriented person?</h1>" + feedbackCard(pc && pc.fb) + choiceList("picture", PICTURE, p.picture, false) + cta("Continue", !!pc));
+    } else if (id === "energy") {
+      var en = byId(ENERGY, p.energy);
+      html = body("<h1>When do you have the most energy for learning?</h1>" + feedbackCard(en && en.fb) + choiceList("energy", ENERGY, p.energy, false) + cta("Continue", !!en));
+    } else if (id === "books") {
+      var bk = obBooks(p)[ob.bookIdx], tpc = topic(bk.topic);
+      html = body('<h1>Does this one sound interesting?</h1><p class="lead">' + (ob.bookIdx + 1) + " of 4</p>" +
+        '<div class="book-card"><div class="book-cover" style="--topic:' + tpc.color + '"><small>' + tpc.emoji + " " + bk.type + "</small><b>" + esc(bk.title) + "</b><small>" + bk.minutes + ' min read</small></div>' +
+        '<p class="muted">' + esc(D.ideas.filter(function (x) { return x.source === bk.id; })[0].title) + " and " + (D.ideas.filter(function (x) { return x.source === bk.id; }).length - 1) + " more ideas</p></div>" +
+        '<div class="spacer"></div><div class="yesno"><button data-act="book" data-id="' + bk.id + '" data-v="0"><span class="x">✕</span>No</button><button data-act="book" data-id="' + bk.id + '" data-v="1"><span class="v">✓</span>Yes</button></div>');
+    } else if (id === "reasons") {
+      html = body("<h1>Is there a specific reason you want to grow right now?</h1><p class=\"lead\">Optional. Pick any that apply.</p>" + choiceList("reason", REASONS, p.reasons, true) + cta(p.reasons.length ? "Continue" : "Skip"));
+    } else if (id === "minutes") {
+      html = body("<h1>How much time can you give it each day?</h1><p class=\"lead\">Each idea takes about a minute. You can change this later.</p><div class=\"options\">" +
         MINUTES.map(function (m) {
           return '<button class="opt ' + (p.minutes === m.v ? "sel" : "") + '" data-act="minutes" data-v="' + m.v + '"><span class="emo">⏱️</span><span><b>' + m.label + '</b><br><span class="small muted">' + m.sub + " · " + Math.max(3, Math.round(m.v / 2)) + ' ideas a day</span></span><span class="check">' + (p.minutes === m.v ? "✓" : "") + "</span></button>";
-        }).join("") + "</div></div>";
-    } else if (s === 9) {
+        }).join("") + "</div>");
+    } else if (id === "name") {
       var bd = state.buddy;
-      html = '<div class="ob-step"><h1>What should we call you?</h1><p class="lead">So your plan feels like yours.</p>' +
+      html = body('<h1>Last thing: what should we call you?</h1>' +
         '<input class="text-input" id="ob-name" maxlength="30" placeholder="Your first name" value="' + esc(p.name) + '" autocomplete="given-name">' +
-        '<div class="buddy-pick"><h2>Meet your learning buddy</h2><p class="small muted">It hatches when you hit your first daily goal, then evolves as your streak grows.</p>' +
-        BB.svg({ stage: 1, color: bd.color, size: 130, mood: "excited" }) +
+        '<div class="buddy-pick"><h2>Meet your learning buddy</h2><p class="small muted">It hatches when you hit your first daily goal, then grows as your streak grows.</p>' +
+        BB.svg({ stage: 1, color: bd.color, size: 120, mood: "excited" }) +
         '<div class="swatches" role="radiogroup" aria-label="Buddy colour">' + ["mango", "bubblegum", "mint", "sky"].map(function (k) {
           var c = BB.COLORS[k];
-          return '<button class="swatch ' + (bd.color === k ? "sel" : "") + '" role="radio" aria-checked="' + (bd.color === k) + '" aria-label="' + c.name + '" data-act="ob-color" data-id="' + k + '" style="background:radial-gradient(circle at 35% 30%,' + c.c[0] + "," + c.c[1] + " 60%," + c.c[2] + ')"></button>';
+          return '<button class="swatch ' + (bd.color === k ? "sel" : "") + '" role="radio" aria-checked="' + (bd.color === k) + '" aria-label="' + c.name + '" title="' + c.name + '" data-act="ob-color" data-id="' + k + '" style="background:radial-gradient(circle at 35% 30%,' + c.c[0] + "," + c.c[1] + " 60%," + c.c[2] + ')"></button>';
         }).join("") + "</div>" +
         '<input class="text-input" id="ob-buddy" maxlength="16" placeholder="Name your buddy" value="' + esc(bd.name) + '" aria-label="Buddy name"></div>' +
-        '<button class="btn block" data-act="ob-next">Create my plan</button></div>';
-    } else if (s === 10) {
-      html = '<div class="builder ob-step"><div class="ring-wrap" id="bring">' + ring(0, 160, 12) + '<div class="pct" id="bpct">0%</div></div>' +
-        '<h2>Building your growth plan…</h2><ul class="build-steps" id="bsteps">' +
-        ["Analysing your goals", "Matching ideas to your topics", "Pacing your daily sessions", "Finalising your 4-week plan"].map(function (t) { return "<li>" + t + "</li>"; }).join("") +
-        "</ul></div>";
-    } else if (s === 11) {
+        cta("Create my plan"));
+    } else if (id === "craft") {
+      html = body('<div class="craft"><h1>We\'re crafting<span>your growth plan…</span></h1><div id="craft-rows">' +
+        ["Goals", "Topics", "Content"].map(function (r, i) {
+          return '<div class="craft-row" id="craft-' + i + '"><div class="top"><span>' + r + '</span><span class="pct">0%</span></div><div class="bar"><i></i></div></div>';
+        }).join("") + '</div><div class="craft-tip">' + BB.svg({ stage: 0, color: state.buddy.color, size: 54 }) + '<span id="craft-tip">' + esc(state.buddy.name) + " is getting comfy in its shell…</span></div></div>");
+    } else if (id === "ready") {
       html = renderPlan(p, true);
-    } else if (s === 12) {
-      html = '<div class="ob-step"><div class="hero" style="padding-top:0"><div class="logo">🔐</div></div><h1>Save your plan</h1>' +
-        '<p class="lead">Create a free account to keep your plan, streak and stashes on every device.</p>' +
+    } else if (id === "signup") {
+      html = obHeader(step) + '<div class="ob-step"><h1>Create your account to save your plan</h1>' +
+        '<p class="lead">🔒 Keep your plan, streak and buddy on every device. We never share your email.</p>' +
         '<form id="auth-form" data-mode="signup" novalidate>' +
         '<input class="text-input" name="name" maxlength="30" placeholder="First name" autocomplete="given-name" value="' + esc(p.name) + '">' +
         '<input class="text-input" name="email" type="email" required placeholder="Email" autocomplete="email">' +
         '<input class="text-input" name="password" type="password" required minlength="8" placeholder="Password (8+ characters)" autocomplete="new-password">' +
         '<p class="form-error" id="auth-err" role="alert"></p>' +
-        '<button class="btn block" type="submit">Create account</button></form>' +
+        '<button class="btn block" type="submit">Continue with email</button></form>' +
         '<p style="text-align:center"><button class="link-btn" data-act="show-login">I already have an account</button></p></div>';
-    } else if (s === "login") {
-      html = '<div class="ob-step"><div class="ob-top"><button class="icon-btn" data-act="ob-restart" aria-label="Back">←</button></div><h1>Welcome back</h1><p class="lead">Log in to pick up where you left off.</p>' +
+      $app.innerHTML = html;
+      document.getElementById("auth-form").addEventListener("submit", submitAuth);
+      return;
+    } else if (id === "login") {
+      html = '<div class="ob-step"><div class="ob-head"><button class="back" data-act="ob-restart">← Back</button><span class="brand"><span class="dot">✦</span>Brightbits</span><span></span></div><h1>Welcome back</h1><p class="lead">Log in to pick up where you left off.</p>' +
         '<form id="auth-form" data-mode="login" novalidate>' +
         '<input class="text-input" name="email" type="email" required placeholder="Email" autocomplete="email">' +
         '<input class="text-input" name="password" type="password" required placeholder="Password" autocomplete="current-password">' +
         '<p class="form-error" id="auth-err" role="alert"></p>' +
         '<button class="btn block" type="submit">Log in</button></form>' +
         '<p style="text-align:center"><button class="link-btn" data-act="ob-restart">New here? Build your growth plan</button></p></div>';
+      $app.innerHTML = html;
+      document.getElementById("auth-form").addEventListener("submit", submitAuth);
+      return;
     }
-    $app.innerHTML = top + html;
-    if (s === 9) { var n = document.getElementById("ob-name"); n.focus(); n.addEventListener("keydown", function (e) { if (e.key === "Enter") act("ob-next"); }); }
-    if (s === 10) runBuilder();
-    var form = document.getElementById("auth-form");
-    if (form) form.addEventListener("submit", submitAuth);
+    $app.innerHTML = obHeader(step) + html;
+    if (id === "name") { var n = document.getElementById("ob-name"); n.addEventListener("keydown", function (e) { if (e.key === "Enter") act("ob-next"); }); }
+    if (id === "craft") runCraft();
   }
 
   function submitAuth(e) {
@@ -612,8 +752,8 @@
       }) : []).then(loadCommunity);
     }).then(function () {
       checkBadges();
-      if (!state.onboarded) { ob = { step: 1, draft: null }; render(); return; }
-      ob = { step: 0, draft: null };
+      if (!state.onboarded) { ob = { step: stepIdx("age"), draft: null, bookIdx: 0, pause: null }; render(); return; }
+      ob = { step: 0, draft: null, bookIdx: 0, pause: null };
       if (mode === "signup" && !isPro()) { paywallFromQuiz = true; paywallReason = ""; location.hash = "#/pro"; }
       else { toast(mode === "login" ? "Welcome back" + (state.profile.name ? ", " + state.profile.name : "") + " 👋" : "Account created 🎉"); location.hash = "#/home"; }
       render(); window.scrollTo(0, 0);
@@ -634,22 +774,48 @@
       '<span class="emo">' + emoji + "</span><span>" + esc(label) + "</span>" + (multi || sel ? '<span class="check">' + (sel ? "✓" : "") + "</span>" : "") + "</button>";
   }
 
-  function runBuilder() {
-    var pct = 0, lis = document.querySelectorAll("#bsteps li");
+  // Three progress rows; two of them pause for a quick yes/no question, like a real plan builder.
+  var PAUSES = [
+    { row: 0, at: 45, key: "reflect", q: "Do you take time to reflect on what you learn?" },
+    { row: 1, at: 55, key: "persist", q: "Do you tend to give up when things get hard?" }
+  ];
+  var CRAFT_TIPS = [
+    "Spacing learning over days beats cramming. That's why your plan is daily.",
+    "Explaining an idea to someone else is one of the best ways to remember it.",
+    "Small habits stack. Ten minutes a day is about 60 hours a year."
+  ];
+  function runCraft() {
+    var row = 0, pct = 0, tip = 0, asked = {};
     var iv = setInterval(function () {
+      var rowEl = document.getElementById("craft-" + row);
+      if (!rowEl) return clearInterval(iv);
+      if (ob.pause) return;
+      var pause = PAUSES.filter(function (x) { return x.row === row && pct >= x.at && !asked[x.key]; })[0];
+      if (pause) { asked[pause.key] = true; showPause(pause); return; }
       pct = Math.min(100, pct + 2);
-      var wrap = document.getElementById("bring");
-      if (!wrap) return clearInterval(iv);
-      wrap.querySelector("svg").outerHTML = ring(pct / 100, 160, 12);
-      document.getElementById("bpct").textContent = pct + "%";
-      lis.forEach(function (li, i) { if (pct >= (i + 1) * 25) li.classList.add("done"); });
-      if (pct >= 100) { clearInterval(iv); setTimeout(function () { ob.step = 11; renderOnboarding(); }, 450); }
-    }, 45);
+      rowEl.querySelector(".bar i").style.width = pct + "%";
+      rowEl.querySelector(".pct").textContent = pct + "%";
+      if (pct % 34 === 0) { var t = document.getElementById("craft-tip"); if (t) t.textContent = CRAFT_TIPS[tip++ % CRAFT_TIPS.length]; }
+      if (pct >= 100) {
+        rowEl.querySelector(".pct").outerHTML = '<span class="tick">✓</span>';
+        row++; pct = 0;
+        if (row > 2) { clearInterval(iv); setTimeout(function () { ob.step = stepIdx("ready"); renderOnboarding(); window.scrollTo(0, 0); }, 500); }
+      }
+    }, 40);
+  }
+  function showPause(pause) {
+    ob.pause = pause;
+    var m = document.createElement("div");
+    m.className = "pause-modal";
+    m.id = "pause-modal";
+    m.innerHTML = '<div class="pause-card" role="dialog" aria-modal="true"><div class="small">To move forward, tell us</div><h3>' + esc(pause.q) + '</h3>' +
+      '<div class="dialog-actions"><button class="btn ghost" data-act="pause-answer" data-v="no">No</button><button class="btn ghost" data-act="pause-answer" data-v="yes">Yes</button></div></div>';
+    document.body.appendChild(m);
   }
 
   function planWeeks(p) {
     var ts = p.topics.map(topic);
-    var chal = { time: "Micro-sessions that fit between meetings", focus: "Attention training to beat distraction", overwhelm: "Fewer, better ideas — no info overload", motivation: "Quick wins and streaks to keep momentum" }[p.challenge] || "Build the daily habit";
+    var chal = { time: "Micro-sessions that fit between meetings", focus: "Attention training to beat distraction", overwhelm: "Fewer, better ideas, no information overload", forget: "Recall quizzes so ideas stick", unclear: "A guided journey with a clear next step each day", boring: "Key ideas first, no long chapters" }[p.challenge] || "Build the daily habit";
     return [
       { t: "Foundations", d: chal + "." },
       { t: ts[0] ? ts[0].emoji + " " + ts[0].name + " essentials" : "Core ideas", d: "The most-stashed ideas in your top topic." },
@@ -667,9 +833,13 @@
     var today = new Date(), end = addDays(today, 28);
     var fmt = function (d) { return d.toLocaleDateString(undefined, { month: "short", day: "numeric" }); };
 
-    return '<div class="ob-step"><p class="small muted" style="text-align:center">🎉 Plan ready</p>' +
-      '<h1 style="text-align:center">' + name + " 4-week growth plan</h1>" +
-      '<p class="muted" style="text-align:center">Focused on ' + p.topics.map(function (t) { return topic(t).name; }).join(", ") + ".</p>" +
+    var en = byId(ENERGY, p.energy), reasons = (p.reasons || []).map(function (r) { return byId(REASONS, r); }).filter(Boolean);
+    return '<div class="ob-step">' +
+      (fromQuiz ? '<h1 style="text-align:center">Your growth plan<br><span style="color:var(--accent)">is ready!</span></h1><div class="ready-list">' +
+        ["Goals", "Topics", "Content"].map(function (r) { return "<div><span>" + r + '</span><span class="tick">✓</span></div>'; }).join("") + "</div>" : "") +
+      '<h2 style="text-align:center">' + name + " 4-week plan</h2>" +
+      '<p class="muted" style="text-align:center">Focused on ' + p.topics.map(function (t) { return topic(t).name; }).join(", ") +
+      (en ? ". Best time: " + en.label.toLowerCase() : "") + (reasons.length ? ". Working towards: " + reasons.map(function (r) { return r.label.toLowerCase(); }).join(", ") : "") + ".</p>" +
       '<div class="plan-card"><div class="stat-row">' +
       '<div class="stat"><b>' + goal + "</b><span>ideas / day</span></div>" +
       '<div class="stat"><b>' + p.minutes + "</b><span>min / day</span></div>" +
@@ -1154,7 +1324,7 @@
     Object.keys(readTimers).forEach(function (k) { clearTimeout(readTimers[k]); });
     readTimers = {};
     if (!state.onboarded || (API.online && !account)) {
-      if (state.onboarded && ob.step === 0) ob.step = 12; // offline progress: offer to save it
+      if (state.onboarded && ob.step === 0) ob.step = stepIdx("signup"); // offline progress: offer to save it
       $tabbar.hidden = true;
       $app.classList.add("no-tabs");
       renderOnboarding();
@@ -1262,19 +1432,44 @@
   function act(name, el) {
     var id = el && el.dataset.id, p = ob.draft;
     switch (name) {
-      case "ob-next":
-        if (ob.step === 9) { captureNameStep(); save(); }
-        if (ob.step === 11) { act("ob-finish"); return; }
+      case "ob-next": {
+        var cur = curStep().id;
+        if (cur === "name") { captureNameStep(); save(); }
+        if (cur === "ready") { act("ob-finish"); return; }
         ob.step++; renderOnboarding(); window.scrollTo(0, 0); break;
-      case "ob-back": ob.step = Math.max(0, ob.step - 1); renderOnboarding(); break;
+      }
+      case "ob-back": {
+        var bid = curStep().id;
+        if (bid === "books" && ob.bookIdx > 0) ob.bookIdx--;
+        else if (bid === "ready") ob.step = stepIdx("name");
+        else if (bid === "login") ob = { step: 0, draft: null, bookIdx: 0, pause: null };
+        else ob.step = Math.max(0, ob.step - 1);
+        if (curStep().id === "books") ob.bookIdx = Math.min(ob.bookIdx, 3);
+        renderOnboarding(); break;
+      }
+      case "book":
+        p.books[id] = el.dataset.v === "1";
+        if (ob.bookIdx < 3) ob.bookIdx++; else { ob.bookIdx = 3; ob.step++; }
+        renderOnboarding(); break;
+      case "pause-answer": {
+        var pm = document.getElementById("pause-modal");
+        if (pm) pm.remove();
+        if (ob.pause) p.answers[ob.pause.key] = el.dataset.v;
+        ob.pause = null; break;
+      }
       case "ob-color": captureNameStep(); state.buddy.color = id; renderOnboarding(); break;
       case "show-login": ob.step = "login"; renderOnboarding(); window.scrollTo(0, 0); break;
-      case "ob-restart": ob = { step: 0, draft: null }; renderOnboarding(); break;
+      case "ob-restart": ob = { step: 0, draft: null, bookIdx: 0, pause: null }; renderOnboarding(); break;
       case "pick": {
         var kind = el.dataset.kind;
         if (kind === "goal") { toggleIn(p.goals, id); p.topics = []; }
         else if (kind === "topic") toggleIn(p.topics, id);
-        else if (kind === "age" || kind === "challenge") { p[kind] = id; renderOnboarding(); setTimeout(function () { act("ob-next"); }, 220); return; }
+        else if (kind === "age") { p.age = id; renderOnboarding(); setTimeout(function () { act("ob-next"); }, 250); return; }
+        else if (kind === "frustration") p.challenge = id;
+        else if (kind === "picture") p.picture = id;
+        else if (kind === "energy") p.energy = id;
+        else if (kind === "style") toggleIn(p.styles, id);
+        else if (kind === "reason") toggleIn(p.reasons, id);
         else if (kind === "ptopic") {
           toggleIn(state.profile.topics, id);
           if (!state.profile.topics.length) state.profile.topics.push(id);
@@ -1283,14 +1478,13 @@
         renderOnboarding(); break;
       }
       case "answer":
-        p.answers[id] = +el.dataset.v; renderOnboarding();
-        setTimeout(function () { act("ob-next"); }, 220); break;
+        p.answers[id] = +el.dataset.v; renderOnboarding(); break;
       case "minutes":
         p.minutes = +el.dataset.v; renderOnboarding();
         setTimeout(function () { act("ob-next"); }, 220); break;
       case "ob-finish":
-        if (API.online && !account) { ob.step = 12; renderOnboarding(); window.scrollTo(0, 0); break; }
-        state.profile = p; state.onboarded = true; ob = { step: 0, draft: null };
+        if (API.online && !account) { ob.step = stepIdx("signup"); renderOnboarding(); window.scrollTo(0, 0); break; }
+        state.profile = p; state.onboarded = true; ob = { step: 0, draft: null, bookIdx: 0, pause: null };
         save(); paywallReason = ""; paywallFromQuiz = true; location.hash = "#/pro"; render(); window.scrollTo(0, 0); break;
 
       case "pick-plan": selectedPlan = id; render(); break;
@@ -1498,11 +1692,11 @@
       case "set-theme": state.theme = el.dataset.v; save(); render(); break;
       case "edit-topics": topicsSheet(); break;
       case "view-plan": planSheet(); break;
-      case "retake": state.onboarded = false; ob = { step: 1, draft: null }; save(); render(); break;
+      case "retake": state.onboarded = false; ob = { step: stepIdx("age"), draft: null, bookIdx: 0, pause: null }; save(); render(); break;
       case "reset":
         askConfirm("Reset everything?", "This erases your plan, stashes, badges and reading history.", "Erase my data", function () {
           var keepPro = state.pro;
-          state = defaultState(); ob = { step: 0, draft: null };
+          state = defaultState(); ob = { step: 0, draft: null, bookIdx: 0, pause: null };
           if (API.online) state.pro = keepPro; // a real subscription isn't part of the reset
           save(); location.hash = ""; render();
         });
