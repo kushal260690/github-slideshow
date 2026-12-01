@@ -1,14 +1,14 @@
 // Seed content for Brightbits. All summaries are original paraphrases written for this app.
 window.BB_DATA = {
   topics: [
-    { id: "productivity", name: "Productivity", emoji: "⚡", color: "#f5a524" },
-    { id: "mindfulness", name: "Mindfulness", emoji: "🧘", color: "#17c3b2" },
-    { id: "psychology", name: "Psychology", emoji: "🧠", color: "#9b5de5" },
-    { id: "money", name: "Money", emoji: "💰", color: "#2ec27e" },
-    { id: "communication", name: "Communication", emoji: "💬", color: "#3a86ff" },
-    { id: "health", name: "Health", emoji: "💪", color: "#ef476f" },
-    { id: "leadership", name: "Leadership", emoji: "🧭", color: "#ff7b00" },
-    { id: "creativity", name: "Creativity", emoji: "🎨", color: "#e056fd" }
+    { id: "productivity", name: "Productivity", emoji: "⚡", color: "#b98a3e" },
+    { id: "mindfulness", name: "Mindfulness", emoji: "🧘", color: "#3f8f86" },
+    { id: "psychology", name: "Psychology", emoji: "🧠", color: "#7a6aa3" },
+    { id: "money", name: "Money", emoji: "💰", color: "#4f8a62" },
+    { id: "communication", name: "Communication", emoji: "💬", color: "#4a76a0" },
+    { id: "health", name: "Health", emoji: "💪", color: "#b0605e" },
+    { id: "leadership", name: "Leadership", emoji: "🧭", color: "#b5733f" },
+    { id: "creativity", name: "Creativity", emoji: "🎨", color: "#94628a" }
   ],
 
   goals: [
@@ -23,12 +23,12 @@ window.BB_DATA = {
 
   // Fictional community curators who "stash" ideas from sources.
   curators: [
-    { id: "c1", name: "Maya Chen", handle: "mayareads", bio: "Habits, focus and getting the important stuff done.", color: "#f5a524", followers: 18400 },
-    { id: "c2", name: "Leo Okafor", handle: "leothinks", bio: "Why we think the way we do. Bias hunter.", color: "#9b5de5", followers: 12950 },
-    { id: "c3", name: "Priya Nair", handle: "calmpriya", bio: "Calm mind, steady energy. Breathe first.", color: "#17c3b2", followers: 22100 },
-    { id: "c4", name: "Sam Rivera", handle: "samsaves", bio: "Personal finance without the jargon.", color: "#2ec27e", followers: 9870 },
-    { id: "c5", name: "Ana Costa", handle: "anaspeaks", bio: "Better conversations, better teams.", color: "#3a86ff", followers: 15300 },
-    { id: "c6", name: "Jonah Blake", handle: "jonahmakes", bio: "Making things, badly at first.", color: "#e056fd", followers: 7420 }
+    { id: "c1", name: "Maya Chen", handle: "mayareads", bio: "Habits, focus and getting the important stuff done.", color: "#b98a3e", followers: 18400 },
+    { id: "c2", name: "Leo Okafor", handle: "leothinks", bio: "Why we think the way we do. Bias hunter.", color: "#7a6aa3", followers: 12950 },
+    { id: "c3", name: "Priya Nair", handle: "calmpriya", bio: "Calm mind, steady energy. Breathe first.", color: "#3f8f86", followers: 22100 },
+    { id: "c4", name: "Sam Rivera", handle: "samsaves", bio: "Personal finance without the jargon.", color: "#4f8a62", followers: 9870 },
+    { id: "c5", name: "Ana Costa", handle: "anaspeaks", bio: "Better conversations, better teams.", color: "#4a76a0", followers: 15300 },
+    { id: "c6", name: "Jonah Blake", handle: "jonahmakes", bio: "Making things, badly at first.", color: "#94628a", followers: 7420 }
   ],
 
   sources: [

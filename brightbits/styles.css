@@ -22,8 +22,8 @@
   --shadow: 0 8px 28px rgba(90, 47, 224, 0.10);
   --radius: 22px;
   --tabbar-h: 70px;
-  --font-display: "Baloo 2", "Nunito", ui-rounded, system-ui, sans-serif;
-  --font-body: "Nunito", ui-rounded, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-display: "Lexend", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-body: "Source Sans 3", -apple-system, "Segoe UI", Roboto, sans-serif;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {

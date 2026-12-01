@@ -20,14 +20,14 @@ window.BB_BUDDY = (function () {
 
   // Body colours: [light, main, dark].
   var COLORS = {
-    mango: { name: "Mango", c: ["#ffe08a", "#ffb31f", "#e08a00"] },
-    bubblegum: { name: "Bubblegum", c: ["#ffc2dc", "#ff5fa2", "#d8357c"] },
-    mint: { name: "Mint", c: ["#b6f5df", "#25cf9d", "#119a72"] },
-    sky: { name: "Sky", c: ["#bfe2ff", "#3d9bff", "#1f6fd1"] },
-    grape: { name: "Grape", c: ["#dccbff", "#8b5cff", "#6232d6"], price: 60, level: 3 },
-    coral: { name: "Coral", c: ["#ffd0c2", "#ff6a4d", "#d9472c"], price: 60, level: 4 },
-    galaxy: { name: "Galaxy", c: ["#a7b4ff", "#4b3bd6", "#241a7a"], price: 150, level: 6, stars: true },
-    gold: { name: "Golden", c: ["#fff1a8", "#ffc928", "#c98f00"], price: 300, level: 10, shine: true }
+    mango: { name: "Amber", c: ["#f3dcae", "#d9a656", "#a9772e"] },
+    bubblegum: { name: "Rose", c: ["#f1d3d3", "#c98b8b", "#9a6060"] },
+    mint: { name: "Sage", c: ["#d6e7dc", "#86b39a", "#5a8a70"] },
+    sky: { name: "Ocean", c: ["#d3e2ee", "#6f9cc0", "#47718f"] },
+    grape: { name: "Plum", c: ["#e0d6ea", "#9580b0", "#685783"], price: 60, level: 3 },
+    coral: { name: "Clay", c: ["#efd5c8", "#c4876a", "#935d45"], price: 60, level: 4 },
+    galaxy: { name: "Midnight", c: ["#a9b6c9", "#3e5470", "#243246"], price: 150, level: 6, stars: true },
+    gold: { name: "Gold", c: ["#f5e6b5", "#d6b25a", "#a5832f"], price: 300, level: 10, shine: true }
   };
 
   // Cosmetics bought with sparks. slot: head (replaces stage headwear), neck, back.
@@ -156,7 +156,7 @@ window.BB_BUDDY = (function () {
   }
 
   // ---------- Confetti ----------
-  var CONFETTI = ["#ff5fa2", "#ffb31f", "#25cf9d", "#3d9bff", "#8b5cff", "#ff6a4d"];
+  var CONFETTI = ["#1f6f6a", "#d9a656", "#86b39a", "#6f9cc0", "#c4876a"];
   function confetti(amount) {
     if (window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     var cv = document.createElement("canvas");
@@ -167,7 +167,7 @@ window.BB_BUDDY = (function () {
     var ctx = cv.getContext("2d");
     ctx.scale(dpr, dpr);
     var parts = [];
-    for (var i = 0; i < (amount || 140); i++) {
+    for (var i = 0; i < Math.round((amount || 140) * 0.55); i++) {
       parts.push({
         x: W / 2 + (Math.random() - 0.5) * W * 0.3, y: H * 0.35,
         vx: (Math.random() - 0.5) * 14, vy: -Math.random() * 14 - 4,
