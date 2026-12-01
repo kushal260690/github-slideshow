@@ -620,3 +620,47 @@ textarea.text-input { min-height: 140px; resize: vertical; }
 .celebrate .body { flex: none; }
 .header-row h1 { margin: 0; }
 .section-title h2::after { content: none; }
+
+/* ================= Bright look (default for ages 18–34) =================
+   Overrides accent tokens only, so it layers on top of either light or dark theme. */
+:root[data-look="bright"] {
+  --accent: #7356ff;
+  --accent-deep: #5a3ce6;
+  --accent-2: #ff5a8f;
+  --accent-soft: color-mix(in srgb, #7356ff 13%, var(--surface));
+  --reward-soft: color-mix(in srgb, #ff5a8f 14%, var(--surface));
+  --ink: #7356ff;
+  --ink-text: #ffffff;
+}
+[data-look="bright"] .btn { background: linear-gradient(135deg, #7356ff, #a04dff); box-shadow: 0 3px 0 #5a3ce6; }
+[data-look="bright"] .btn:disabled { background: color-mix(in srgb, #7356ff 30%, var(--bg)); box-shadow: none; }
+[data-look="bright"] .btn.ghost { background: var(--surface); color: var(--text); box-shadow: 0 2px 0 var(--line); }
+[data-look="bright"] .btn.sun, [data-look="bright"] .quest .claim { background: linear-gradient(135deg, #ffb31f, #ff6a3d); box-shadow: 0 3px 0 #d8572a; }
+[data-look="bright"] .btn.danger { background: #c8363b; box-shadow: none; }
+[data-look="bright"] .welcome .hl { background: linear-gradient(120deg, #7356ff, #ff5a8f); -webkit-background-clip: text; background-clip: text; color: transparent; }
+[data-look="bright"] .buddy-hero { background: linear-gradient(135deg, #7356ff 0%, #b04dff 55%, #ff5a8f 100%); border: 0; color: #fff; box-shadow: 0 4px 0 #4f33cc, 0 12px 28px rgba(115, 86, 255, .25); }
+[data-look="bright"] .buddy-hero .chip-stat { background: rgba(255, 255, 255, .2); border-color: transparent; color: #fff; }
+[data-look="bright"] .buddy-hero .bubble { background: #fff; color: #2b2d31; border-color: transparent; }
+[data-look="bright"] .buddy-hero .xpbar { background: rgba(255, 255, 255, .28); }
+[data-look="bright"] .buddy-hero .xpbar i { background: linear-gradient(90deg, #ffe27a, #ffb31f); }
+[data-look="bright"] .buddy-hero .xp-label { color: rgba(255, 255, 255, .9); }
+[data-look="bright"] .goal-card { background: linear-gradient(135deg, #ffb31f 0%, #ff6a3d 55%, #ff5a8f 100%); border: 0; color: #fff; }
+[data-look="bright"] .goal-card .small.muted { color: rgba(255, 255, 255, .9); }
+[data-look="bright"] .goal-card .mini-ring circle:first-child { stroke: rgba(255, 255, 255, .3); }
+[data-look="bright"] .goal-card .mini-ring circle:last-child { stroke: #fff; }
+[data-look="bright"] .goal-card .week-dots i { background: rgba(255, 255, 255, .25); color: #fff; }
+[data-look="bright"] .goal-card .week-dots i.hit { background: #fff; color: #ff5a3d; }
+[data-look="bright"] .goal-card .week-dots i.today { outline-color: #fff; }
+[data-look="bright"] .goal-card .btn { background: #fff; color: #ff5a3d; box-shadow: 0 2px 0 rgba(0, 0, 0, .15); }
+[data-look="bright"] .idea .tag, [data-look="bright"] .reader-card .tag { background: var(--topic); color: #fff; padding: 2px 9px; border-radius: 99px; }
+[data-look="bright"] .idea { border-color: color-mix(in srgb, var(--topic) 30%, var(--line)); }
+[data-look="bright"] .tabs button.sel { background: linear-gradient(135deg, #7356ff, #a04dff); color: #fff; }
+[data-look="bright"] .chip.sel { background: #7356ff; border-color: #7356ff; color: #fff; }
+[data-look="bright"] .tabbar a.create span { background: linear-gradient(135deg, #7356ff, #ff5a8f); color: #fff; }
+[data-look="bright"] .quest .q-icon { background: var(--q, var(--surface-2)); }
+[data-look="bright"] .celebrate-card { background: linear-gradient(160deg, #7356ff, #b04dff 55%, #ff5a8f); color: #fff; border: 0; }
+[data-look="bright"] .celebrate-card h2, [data-look="bright"] .celebrate-card p, [data-look="bright"] .celebrate-card .kicker { color: #fff; }
+[data-look="bright"] .celebrate-card .unlocks span { background: rgba(255, 255, 255, .2); border-color: transparent; color: #fff; }
+[data-look="bright"] .celebrate-card .btn { background: #fff; color: #5a3ce6; box-shadow: 0 3px 0 rgba(0, 0, 0, .2); }
+[data-look="bright"] .xp-pop { background: linear-gradient(135deg, #a78bff, #ff5a8f); color: #fff; border: 0; }
+[data-look="bright"] .seg-progress .seg i { background: linear-gradient(90deg, #7356ff, #ff5a8f); }

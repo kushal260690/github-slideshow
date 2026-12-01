@@ -4,7 +4,7 @@
   var D = window.BB_DATA;
   var API = window.BB_API;
   var KEY = "brightbits.v1";
-  var SYNC_KEYS = ["onboarded", "profile", "stashes", "liked", "history", "journeys", "badges", "theme", "buddy", "xp", "sparks", "levelSeen", "freezes", "frozenDays", "daily"];
+  var SYNC_KEYS = ["onboarded", "profile", "stashes", "liked", "history", "journeys", "badges", "theme", "look", "buddy", "xp", "sparks", "levelSeen", "freezes", "frozenDays", "daily"];
   var FREE_STASH_LIMIT = 3;
   var FREE_SAVE_LIMIT = 25;
   var FREE_HISTORY_DAYS = 3;
@@ -30,6 +30,7 @@
       badges: [],
       pro: null, // { plan, since, trialEnds }
       theme: "auto",
+      look: "auto", // auto | calm | bright (auto follows the age group)
       // Game layer
       buddy: { name: "Bit", color: "mango", stage: 0, hat: null, neck: null, back: null, owned: [] },
       xp: 0,
@@ -451,6 +452,14 @@
   function applyTheme() {
     if (state.theme === "auto") document.documentElement.removeAttribute("data-theme");
     else document.documentElement.setAttribute("data-theme", state.theme);
+    document.documentElement.setAttribute("data-look", resolvedLook());
+  }
+  // Bright for 18–34, calm for 35+, unless the person picks one in Settings.
+  var YOUNG_AGES = ["18–24", "25–34"];
+  function resolvedLook() {
+    if (state.look === "calm" || state.look === "bright") return state.look;
+    var age = (!state.onboarded && ob && ob.draft && ob.draft.age) || state.profile.age;
+    return YOUNG_AGES.indexOf(age) >= 0 ? "bright" : "calm";
   }
   function requirePro(reason) {
     if (isPro()) return true;
@@ -552,7 +561,11 @@
     { id: "health", emoji: "🌿", label: "Health and energy" },
     { id: "money", emoji: "💰", label: "A financial milestone" },
     { id: "retirement", emoji: "🏖️", label: "Planning for retirement" },
-    { id: "change", emoji: "🔄", label: "A major life change" }
+    { id: "change", emoji: "🔄", label: "A major life change" },
+    { id: "studies", emoji: "🎓", label: "Doing well in studies or exams" },
+    { id: "firstjob", emoji: "💼", label: "Landing my first job" },
+    { id: "sidehustle", emoji: "🛠️", label: "A side project or hustle" },
+    { id: "confidence", emoji: "🦁", label: "Building confidence" }
   ];
   var MINUTES = [
     { v: 5, label: "5 min / day", sub: "Casual" },
@@ -1134,6 +1147,7 @@
       BADGES.map(function (b) { var got = state.badges.indexOf(b.id) >= 0; return '<div class="badge ' + (got ? "got" : "") + '" title="' + esc(b.desc) + '"><span>' + b.emoji + "</span><b>" + b.name + '</b><small class="muted">' + b.desc + "</small></div>"; }).join("") + "</div>" +
       '<h2 style="margin-top:22px">Settings</h2><div class="list">' +
       '<div class="list-row"><span class="grow">Daily time</span><div class="seg">' + [5, 10, 15, 20].map(function (x) { return '<button class="' + (p.minutes === x ? "sel" : "") + '" data-act="set-min" data-v="' + x + '">' + x + "m</button>"; }).join("") + "</div></div>" +
+      '<div class="list-row"><span class="grow">Look</span><div class="seg">' + ["auto", "calm", "bright"].map(function (x) { return '<button class="' + (state.look === x ? "sel" : "") + '" data-act="set-look" data-v="' + x + '">' + x + "</button>"; }).join("") + "</div></div>" +
       '<div class="list-row"><span class="grow">Theme</span><div class="seg">' + ["auto", "light", "dark"].map(function (x) { return '<button class="' + (state.theme === x ? "sel" : "") + '" data-act="set-theme" data-v="' + x + '">' + x + "</button>"; }).join("") + "</div></div>" +
       '<div class="list-row"><span class="grow">Topics</span><button class="btn small ghost" data-act="edit-topics">Edit</button></div>' +
       '<div class="list-row"><span class="grow">Growth plan</span><button class="btn small ghost" data-act="view-plan">View</button></div>' +
@@ -1464,7 +1478,7 @@
         var kind = el.dataset.kind;
         if (kind === "goal") { toggleIn(p.goals, id); p.topics = []; }
         else if (kind === "topic") toggleIn(p.topics, id);
-        else if (kind === "age") { p.age = id; renderOnboarding(); setTimeout(function () { act("ob-next"); }, 250); return; }
+        else if (kind === "age") { p.age = id; applyTheme(); renderOnboarding(); setTimeout(function () { act("ob-next"); }, 250); return; }
         else if (kind === "frustration") p.challenge = id;
         else if (kind === "picture") p.picture = id;
         else if (kind === "energy") p.energy = id;
@@ -1690,6 +1704,7 @@
 
       case "set-min": state.profile.minutes = +el.dataset.v; save(); render(); break;
       case "set-theme": state.theme = el.dataset.v; save(); render(); break;
+      case "set-look": state.look = el.dataset.v; save(); render(); break;
       case "edit-topics": topicsSheet(); break;
       case "view-plan": planSheet(); break;
       case "retake": state.onboarded = false; ob = { step: stepIdx("age"), draft: null, bookIdx: 0, pause: null }; save(); render(); break;
