@@ -8,8 +8,8 @@ import { BillingError, createBilling, isPro, subscriptionFor } from "./billing.j
 import { CURATOR_IDS, FREE_LIMITS, PLAN_IDS, SOURCE_IDS, TOPIC_IDS } from "./content.js";
 import { WEB_ROOT } from "./config.js";
 
-const STATIC_FILES = ["index.html", "app.js", "api.js", "data.js", "styles.css"];
-const STATE_KEYS = ["onboarded", "profile", "stashes", "liked", "history", "journeys", "badges", "theme"];
+const STATIC_FILES = ["index.html", "app.js", "api.js", "buddy.js", "data.js", "styles.css"];
+const STATE_KEYS = ["onboarded", "profile", "stashes", "liked", "history", "journeys", "badges", "theme", "buddy", "xp", "sparks", "levelSeen", "freezes", "frozenDays", "daily"];
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 class HttpError extends Error {

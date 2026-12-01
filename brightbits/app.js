@@ -4,7 +4,7 @@
   var D = window.BB_DATA;
   var API = window.BB_API;
   var KEY = "brightbits.v1";
-  var SYNC_KEYS = ["onboarded", "profile", "stashes", "liked", "history", "journeys", "badges", "theme"];
+  var SYNC_KEYS = ["onboarded", "profile", "stashes", "liked", "history", "journeys", "badges", "theme", "buddy", "xp", "sparks", "levelSeen", "freezes", "frozenDays", "daily"];
   var FREE_STASH_LIMIT = 3;
   var FREE_SAVE_LIMIT = 25;
   var FREE_HISTORY_DAYS = 3;
@@ -29,7 +29,15 @@
       journeys: {}, // journeyId -> { done: [dayIndex] }
       badges: [],
       pro: null, // { plan, since, trialEnds }
-      theme: "auto"
+      theme: "auto",
+      // Game layer
+      buddy: { name: "Bit", color: "mango", stage: 0, hat: null, neck: null, back: null, owned: [] },
+      xp: 0,
+      sparks: 30, // welcome gift
+      levelSeen: 1,
+      freezes: 0,
+      frozenDays: [],
+      daily: { date: "", counts: {}, claimed: [] }
     };
   }
   var state = load();
@@ -43,6 +51,7 @@
       if (raw) {
         var s = Object.assign(defaultState(), JSON.parse(raw));
         s.profile = Object.assign(defaultState().profile, s.profile);
+        s.buddy = Object.assign(defaultState().buddy, s.buddy);
         return s;
       }
     } catch (e) { /* storage unavailable */ }
@@ -63,6 +72,7 @@
     var theme = state.theme;
     state = Object.assign(defaultState(), me.state || {});
     state.profile = Object.assign(defaultState().profile, state.profile);
+    state.buddy = Object.assign(defaultState().buddy, state.buddy);
     if (!me.state || !me.state.theme) state.theme = theme;
     state.following = me.following || [];
     state.custom = [];
@@ -140,10 +150,12 @@
   function dailyGoal() { return Math.max(3, Math.round(state.profile.minutes / 2)); }
   function todayCount() { return (state.history[dayKey()] || []).length; }
   function hitGoal(key) { return (state.history[key] || []).length >= dailyGoal(); }
+  // A day keeps the streak alive if the goal was hit or a streak freeze covered it.
+  function dayOk(key) { return hitGoal(key) || (state.frozenDays || []).indexOf(key) >= 0; }
   function streak() {
     var n = 0, d = new Date();
-    if (!hitGoal(dayKey(d))) d = addDays(d, -1); // today still in progress
-    while (hitGoal(dayKey(d))) { n++; d = addDays(d, -1); }
+    if (!dayOk(dayKey(d))) d = addDays(d, -1); // today still in progress
+    while (dayOk(dayKey(d))) { if (hitGoal(dayKey(d))) n++; d = addDays(d, -1); }
     return n;
   }
   function stashedTotal() { return state.stashes.reduce(function (a, s) { return a + s.ideaIds.length; }, 0); }
@@ -190,20 +202,29 @@
     if (state.history[k].indexOf(id) >= 0) return false;
     var before = hitGoal(k);
     state.history[k].push(id);
+    bump("read");
+    var it = idea(id);
+    if (it && myTopics().indexOf(it.topic) < 0) bump("newtopic");
+    gain(10, 2);
+    if (!before && hitGoal(k)) {
+      gain(50, 10, false);
+      celebrate({ kicker: "Daily goal", title: streak() + "-day streak! 🔥", text: state.buddy.name + " did a happy dance. +50 XP, +10 💎", mood: "excited" });
+      checkEvolution();
+    }
     save();
-    if (!before && hitGoal(k)) toast("🔥 Daily goal reached — " + streak() + "-day streak!");
     checkBadges();
     return true;
   }
   function toggleLike(id) {
     var i = state.liked.indexOf(id);
-    if (i >= 0) state.liked.splice(i, 1); else state.liked.push(id);
+    if (i >= 0) state.liked.splice(i, 1); else { state.liked.push(id); bump("like"); gain(2, 0, false); }
     save(); checkBadges();
     return i < 0;
   }
   function toggleFollow(cid) {
     var i = state.following.indexOf(cid), on = i < 0;
-    if (on) state.following.push(cid); else state.following.splice(i, 1);
+    if (on) { state.following.push(cid); bump("follow"); }
+    else state.following.splice(i, 1);
     if (API.online && account) {
       community.followers[cid] = Math.max(0, (community.followers[cid] || 0) + (on ? 1 : -1));
       API.follow(cid, on).catch(function (e) {
@@ -236,6 +257,166 @@
     });
   }
 
+  // ---------- Game: XP, sparks, quests, buddy ----------
+  var BB = window.BB_BUDDY;
+  function levelFor(xp) { return Math.floor(Math.sqrt(xp / 25)) + 1; }
+  function xpAt(lvl) { return 25 * (lvl - 1) * (lvl - 1); }
+  function level() { return levelFor(state.xp); }
+  function daily() {
+    if (!state.daily || state.daily.date !== dayKey()) state.daily = { date: dayKey(), counts: {}, claimed: [] };
+    return state.daily;
+  }
+  function bump(key, n) { var d = daily(); d.counts[key] = (d.counts[key] || 0) + (n || 1); }
+
+  var QUESTS = [
+    { id: "read", icon: "📖", tint: "#ffe9a8", reward: 20, key: "read", target: function () { return dailyGoal(); }, text: function (n) { return "Read " + n + " ideas"; } },
+    { id: "stash", icon: "📌", tint: "#ffd6e6", reward: 10, key: "stash", target: function () { return 1; }, text: function () { return "Stash an idea you love"; } },
+    { id: "like", icon: "❤️", tint: "#ffdcc9", reward: 10, key: "like", target: function () { return 2; }, text: function (n) { return "Like " + n + " ideas"; } },
+    { id: "journey", icon: "🧭", tint: "#cde6ff", reward: 25, key: "journey", target: function () { return 1; }, text: function () { return "Finish a journey day"; } },
+    { id: "quiz", icon: "🧠", tint: "#e5dbff", reward: 20, key: "quiz", target: function () { return 1; }, text: function () { return "Ace a recall quiz"; } },
+    { id: "follow", icon: "🤝", tint: "#c8f5e5", reward: 10, key: "follow", target: function () { return 1; }, text: function () { return "Follow a curator"; } },
+    { id: "newtopic", icon: "🌍", tint: "#c8f5e5", reward: 15, key: "newtopic", target: function () { return 1; }, text: function () { return "Read outside your topics"; } }
+  ];
+  // Reading is always a quest; two more rotate daily.
+  function todaysQuests() {
+    var rnd = seeded("q" + dayKey()), rest = QUESTS.slice(1);
+    if (state.following.length >= D.curators.length) rest = rest.filter(function (q) { return q.id !== "follow"; });
+    rest = rest.map(function (q) { return [rnd(), q]; }).sort(function (a, b) { return a[0] - b[0]; }).map(function (x) { return x[1]; });
+    return [QUESTS[0], rest[0], rest[1]];
+  }
+  function questState(q) {
+    var d = daily(), target = q.target(), have = Math.min(target, d.counts[q.key] || 0);
+    return { have: have, target: target, done: have >= target, claimed: d.claimed.indexOf(q.id) >= 0 };
+  }
+
+  var popOffset = 0;
+  function xpPop(text) {
+    var el = document.createElement("div");
+    el.className = "xp-pop";
+    el.textContent = text;
+    el.style.left = "50%";
+    el.style.top = (reader ? 68 : 58) - popOffset * 6 + "%";
+    popOffset = (popOffset + 1) % 3;
+    document.body.appendChild(el);
+    setTimeout(function () { el.remove(); }, 1200);
+  }
+  function gain(xp, sparks, pop) {
+    state.xp += xp;
+    state.sparks += sparks || 0;
+    if (pop !== false) xpPop("+" + xp + " XP" + (sparks ? "  +" + sparks + " 💎" : ""));
+    checkLevel();
+  }
+
+  function buddyStage() { return state.buddy.stage || 0; }
+  function buddySvg(size, mood, extra) {
+    var b = state.buddy;
+    return BB.svg(Object.assign({ stage: buddyStage(), color: b.color, hat: b.hat, neck: b.neck, back: b.back, mood: mood || buddyMood(), size: size, label: b.name }, extra || {}));
+  }
+  function buddyMood() {
+    var done = todayCount(), h = new Date().getHours();
+    if (done >= dailyGoal()) return "excited";
+    if (done > 0) return "happy";
+    if (Object.keys(state.history).length && !dayOk(dayKey(addDays(new Date(), -1))) && buddyStage() > 0) return "sad";
+    return h >= 21 || h < 6 ? "sleepy" : "happy";
+  }
+  function nextStage() { return BB.STAGES[buddyStage() + 1] || null; }
+  function pick(arr, seed) { return arr[Math.abs(hash(String(seed))) % arr.length]; }
+  function buddyLine(random) {
+    var n = state.buddy.name, done = todayCount(), goal = dailyGoal(), left = goal - done, st = streak(), nx = nextStage(), mood = buddyMood();
+    var seed = random ? Math.random() : dayKey() + done;
+    if (random) {
+      return pick([
+        "Fun fact: your brain remembers more when you explain things out loud. Tell someone one idea today!",
+        "Hehe, that tickles! 😆",
+        "Did you know? Spacing out learning beats cramming. That's why we do a few ideas a day.",
+        "I'm saving up for the " + pick(["cowboy hat", "hero cape", "headphones", "halo"], dayKey()) + ". Hint, hint 👀",
+        "Every idea you read is a snack for my brain 🍪",
+        "If we keep going, I'll be a " + (nx ? nx.name : "legend forever") + " soon!",
+        "Boop! Ready for one more idea?"
+      ], seed);
+    }
+    if (buddyStage() === 0) return done ? "I felt that! " + left + " more idea" + (left === 1 ? "" : "s") + " and I'll hatch 🥚✨" : "Hi, I'm " + n + "! I'm still in my shell. Hit today's goal and I'll hatch 🥚";
+    if (mood === "excited") return pick(["We did it! Daily goal smashed 🎉", "Day " + st + " of our streak! I can feel myself growing…", "Goal done! Want to try a quiz for bonus 💎?", "You're on fire. Literally, look at that streak 🔥"], seed);
+    if (mood === "sad") return pick(["I missed you yesterday… shall we start a fresh streak today?", "Our streak slipped. One idea and I'll be smiling again 🥺"], seed);
+    if (mood === "sleepy") return pick(["*yawn* … one tiny idea before bed?", "Zzz… oh! Just " + left + " ideas and we keep the streak 😴"], seed);
+    if (done) return pick(["Ooh, " + left + " more to go. I'm cheering!", "Keep going! " + left + " left and the streak lives on 🔥", "That last one was good. " + left + " to go!"], seed);
+    if (nx && st > 0) return "Only " + (nx.days - st) + " more streak day" + (nx.days - st === 1 ? "" : "s") + " until I become a " + nx.name + "!";
+    return pick(["Morning! Today's ideas look juicy 🍊", "Ready when you are. " + goal + " ideas today?", "Let's grow a little today 🌱"], seed);
+  }
+
+  var celebrations = [];
+  function celebrate(c) {
+    celebrations.push(c);
+    if (celebrations.length === 1) setTimeout(showCelebration, 350);
+  }
+  function showCelebration() {
+    var c = celebrations[0];
+    if (!c || document.getElementById("celebrate")) return;
+    var root = document.createElement("div");
+    root.className = "celebrate-root";
+    root.id = "celebrate";
+    root.innerHTML = '<div class="celebrate-card" role="dialog" aria-modal="true" aria-label="' + esc(c.title) + '"><span class="kicker">' + esc(c.kicker) + "</span>" +
+      (c.art || buddySvg(190, c.mood || "excited")) + "<h2>" + esc(c.title) + "</h2><p>" + esc(c.text) + "</p>" +
+      (c.unlocks && c.unlocks.length ? '<div class="unlocks">' + c.unlocks.map(function (u) { return "<span>" + esc(u) + "</span>"; }).join("") + "</div>" : "") +
+      '<button class="btn" data-act="celebrate-ok">' + esc(c.cta || "Yay!") + "</button></div>";
+    document.body.appendChild(root);
+    root.querySelector("button").focus();
+    BB.confetti();
+  }
+  function checkLevel() {
+    var L = level(), from = state.levelSeen || 1;
+    if (L <= from) return;
+    state.levelSeen = L;
+    var bonus = 20 * (L - from);
+    state.sparks += bonus;
+    var unlocks = BB.ITEMS.filter(function (it) { return it.level > from && it.level <= L; }).map(function (it) { return it.emoji + " " + it.name; })
+      .concat(Object.keys(BB.COLORS).filter(function (k) { var c = BB.COLORS[k]; return c.level > from && c.level <= L; }).map(function (k) { return "🎨 " + BB.COLORS[k].name; }));
+    celebrate({ kicker: "Level up!", title: "Level " + L, text: state.buddy.name + " learned something new. +" + bonus + " 💎" + (unlocks.length ? " and new stuff in the shop:" : ""), unlocks: unlocks, mood: "excited" });
+  }
+  function checkEvolution() {
+    var st = BB.stageFor(streak()), from = buddyStage();
+    if (st <= from) return;
+    state.buddy.stage = st;
+    var to = BB.STAGES[st];
+    var b = state.buddy;
+    var art = '<div class="evo">' + BB.svg({ stage: from, color: b.color, size: 110, mood: "happy" }).replace('class="bb-buddy', 'class="from bb-buddy') +
+      '<span style="font-size:28px">➜</span>' + BB.svg({ stage: st, color: b.color, hat: b.hat, neck: b.neck, back: b.back, size: 170, mood: "excited" }) + "</div>";
+    celebrate({ kicker: from === 0 ? "It's hatching!" : "Evolution!", title: b.name + " is now a " + to.name + "!", text: to.blurb, art: art, cta: "Amazing!" });
+    save();
+  }
+  // Spend streak freezes automatically to cover missed days right before an active streak.
+  function applyFreezes() {
+    if (!state.freezes) return;
+    var y = addDays(new Date(), -1), missed = [];
+    while (!dayOk(dayKey(y)) && missed.length <= state.freezes) { missed.push(dayKey(y)); y = addDays(y, -1); }
+    if (!missed.length || missed.length > state.freezes || !hitGoal(dayKey(y))) return;
+    state.frozenDays = state.frozenDays.concat(missed).slice(-400);
+    state.freezes -= missed.length;
+    save();
+    celebrate({ kicker: "Streak saved!", title: "❄️ Freeze used", text: state.buddy.name + " kept your " + streak() + "-day streak alive while you were away.", mood: "happy", cta: "Phew, thanks!" });
+  }
+
+  function buddyHero() {
+    var L = level(), lo = xpAt(L), hi = xpAt(L + 1);
+    return '<div class="buddy-hero"><button class="buddy-btn" data-act="buddy-tap" aria-label="Pat ' + esc(state.buddy.name) + '">' + buddySvg(104) + "</button>" +
+      '<div class="bubble" id="buddy-bubble">' + esc(buddyLine()) + "</div>" +
+      '<div class="stats"><span class="chip-stat">🔥 ' + streak() + '</span><span class="chip-stat">⚡ Lv ' + L + '</span><span class="chip-stat">💎 ' + state.sparks + "</span>" +
+      (state.freezes ? '<span class="chip-stat">❄️ ' + state.freezes + "</span>" : "") + "</div>" +
+      '<div class="xpbar" role="progressbar" aria-valuemin="0" aria-valuemax="' + (hi - lo) + '" aria-valuenow="' + (state.xp - lo) + '"><i style="width:' + ((state.xp - lo) / (hi - lo)) * 100 + '%"></i></div>' +
+      '<div class="xp-label"><span>' + esc(state.buddy.name) + " · " + BB.STAGES[buddyStage()].name + "</span><span>" + (state.xp - lo) + " / " + (hi - lo) + " XP</span></div></div>";
+  }
+  function questsCard() {
+    var qs = todaysQuests(), claimedAll = qs.every(function (q) { return questState(q).claimed; });
+    return '<div class="quests"><div class="quests-head"><h2>Daily quests</h2><span class="small muted">' + (claimedAll ? "All done! 🎉" : "Resets at midnight") + "</span></div>" +
+      qs.map(function (q) {
+        var st = questState(q);
+        return '<div class="quest ' + (st.done ? "done " : "") + (st.claimed ? "claimed" : "") + '"><span class="q-icon" style="--q:' + q.tint + '">' + (st.claimed ? "✅" : q.icon) + "</span>" +
+          "<div><b>" + esc(q.text(st.target)) + '</b><div class="qbar"><i style="width:' + (st.have / st.target) * 100 + '%"></i></div></div>' +
+          (st.done && !st.claimed ? '<button class="btn small sun claim" data-act="claim-quest" data-id="' + q.id + '">Claim 💎' + q.reward + "</button>"
+            : '<span class="reward">' + (st.claimed ? "Claimed" : st.have + "/" + st.target + " · 💎" + q.reward) + "</span>") + "</div>";
+      }).join("") + "</div>";
+  }
+
   // ---------- Journeys ----------
   function journeyDone(j) { return ((state.journeys[j.id] || {}).done || []).length; }
   function journeyLocked(j) { return j.pro && !isPro(); }
@@ -244,7 +425,7 @@
   }
   function completeJourneyDay(jid, idx) {
     var js = state.journeys[jid] = state.journeys[jid] || { done: [] };
-    if (js.done.indexOf(idx) < 0) js.done.push(idx);
+    if (js.done.indexOf(idx) < 0) { js.done.push(idx); bump("journey"); gain(30, 8); }
     save(); checkBadges();
   }
 
@@ -325,11 +506,12 @@
       : "";
 
     if (s === 0) {
-      html = '<div class="hero ob-step"><div class="logo">✨</div><h1>Get smarter in 10 minutes a day</h1>' +
+      html = '<div class="hero ob-step"><div class="welcome-buddies">' + BB.svg({ stage: 1, color: "bubblegum", size: 86, mood: "happy" }) + BB.svg({ stage: 3, color: "sky", size: 120, mood: "excited" }) + BB.svg({ stage: 6, color: "grape", size: 96, mood: "happy" }) + "</div>" +
+        '<h1>Get smarter in 10 minutes a day</h1>' +
         '<p class="muted">Big ideas from books, articles and podcasts, boiled down to 1-minute reads and arranged into a growth plan built around your goals.</p>' +
         '<div class="stack">' + D.topics.slice(0, 6).map(function (t) { return '<span class="pill">' + t.emoji + " " + t.name + "</span>"; }).join("") + "</div>" +
         '<button class="btn block" data-act="ob-next">Build my growth plan</button>' +
-        '<p class="small muted" style="margin-top:14px">⭐ 4.8 average from our readers · Takes 1 minute</p>' +
+        '<p class="small muted" style="margin-top:14px">🥚 Hatch a learning buddy and grow it with your streak</p>' +
         (API.online ? '<p><button class="link-btn" data-act="show-login">I already have an account</button></p>' : "") + "</div>";
     } else if (s === 1) {
       html = '<div class="ob-step"><h1>How old are you?</h1><p class="lead">We use this to pick ideas that fit your stage of life.</p><div class="options">' +
@@ -362,8 +544,16 @@
           return '<button class="opt ' + (p.minutes === m.v ? "sel" : "") + '" data-act="minutes" data-v="' + m.v + '"><span class="emo">⏱️</span><span><b>' + m.label + '</b><br><span class="small muted">' + m.sub + " · " + Math.max(3, Math.round(m.v / 2)) + ' ideas a day</span></span><span class="check">' + (p.minutes === m.v ? "✓" : "") + "</span></button>";
         }).join("") + "</div></div>";
     } else if (s === 9) {
+      var bd = state.buddy;
       html = '<div class="ob-step"><h1>What should we call you?</h1><p class="lead">So your plan feels like yours.</p>' +
         '<input class="text-input" id="ob-name" maxlength="30" placeholder="Your first name" value="' + esc(p.name) + '" autocomplete="given-name">' +
+        '<div class="buddy-pick"><h2>Meet your learning buddy</h2><p class="small muted">It hatches when you hit your first daily goal, then evolves as your streak grows.</p>' +
+        BB.svg({ stage: 1, color: bd.color, size: 130, mood: "excited" }) +
+        '<div class="swatches" role="radiogroup" aria-label="Buddy colour">' + ["mango", "bubblegum", "mint", "sky"].map(function (k) {
+          var c = BB.COLORS[k];
+          return '<button class="swatch ' + (bd.color === k ? "sel" : "") + '" role="radio" aria-checked="' + (bd.color === k) + '" aria-label="' + c.name + '" data-act="ob-color" data-id="' + k + '" style="background:radial-gradient(circle at 35% 30%,' + c.c[0] + "," + c.c[1] + " 60%," + c.c[2] + ')"></button>';
+        }).join("") + "</div>" +
+        '<input class="text-input" id="ob-buddy" maxlength="16" placeholder="Name your buddy" value="' + esc(bd.name) + '" aria-label="Buddy name"></div>' +
         '<button class="btn block" data-act="ob-next">Create my plan</button></div>';
     } else if (s === 10) {
       html = '<div class="builder ob-step"><div class="ring-wrap" id="bring">' + ring(0, 160, 12) + '<div class="pct" id="bpct">0%</div></div>' +
@@ -433,6 +623,12 @@
     });
   }
 
+  function captureNameStep() {
+    var n = document.getElementById("ob-name"), b = document.getElementById("ob-buddy");
+    if (n) ob.draft.name = n.value.trim();
+    if (b) state.buddy.name = b.value.trim().slice(0, 16) || "Bit";
+  }
+
   function optBtn(kind, id, emoji, label, sel, multi) {
     return '<button class="opt ' + (sel ? "sel" : "") + '" data-act="pick" data-kind="' + kind + '" data-id="' + esc(id) + '" aria-pressed="' + sel + '">' +
       '<span class="emo">' + emoji + "</span><span>" + esc(label) + "</span>" + (multi || sel ? '<span class="check">' + (sel ? "✓" : "") + "</span>" : "") + "</button>";
@@ -483,6 +679,7 @@
       '<path d="' + path + '" fill="none" stroke="var(--accent)" stroke-width="3" stroke-linecap="round"/>' +
       '<circle cx="' + pts[28][0] + '" cy="' + pts[28][1] + '" r="5" fill="var(--accent)"/></svg>' +
       '<div class="small muted" style="display:flex;justify-content:space-between"><span>Today · ' + fmt(today) + "</span><span>Goal · " + fmt(end) + "</span></div></div>" +
+      '<div class="buddy-mini-card" style="margin-bottom:16px">' + BB.svg({ stage: 0, color: state.buddy.color, size: 70 }) + '<span class="grow"><b>' + esc(state.buddy.name) + ' is waiting to hatch</b><br><span class="small">Hit your first daily goal and your buddy pops out. A 7-day streak turns it into a Scholar 🎓</span></span></div>' +
       '<div class="plan-card"><h2>Your roadmap</h2><div class="weeks">' +
       planWeeks(p).map(function (w, i) { return '<div class="week"><div class="num">W' + (i + 1) + "</div><div><b>" + esc(w.t) + '</b><div class="small muted">' + esc(w.d) + "</div></div></div>"; }).join("") +
       "</div></div>" +
@@ -564,7 +761,7 @@
     var start = addDays(new Date(), -((new Date().getDay() + 6) % 7)); // Monday
     for (var d = 0; d < 7; d++) {
       var k = dayKey(addDays(start, d));
-      days.push('<i class="' + (hitGoal(k) ? "hit " : "") + (k === dayKey() ? "today" : "") + '">' + "MTWTFSS"[d] + "</i>");
+      days.push('<i class="' + (hitGoal(k) ? "hit " : state.frozenDays.indexOf(k) >= 0 ? "frozen " : "") + (k === dayKey() ? "today" : "") + '">' + (state.frozenDays.indexOf(k) >= 0 ? "❄" : "MTWTFSS"[d]) + "</i>");
     }
     return '<div class="goal-card" id="goal-card"><div class="mini-ring">' + ring(done / goal, 72, 8) + "<b>" + done + "/" + goal + "</b></div>" +
       '<div class="grow"><b>' + (done >= goal ? "Daily goal complete! 🎉" : "Today's plan: " + goal + " ideas") + '</b><div class="small muted">' +
@@ -579,9 +776,8 @@
     var hi = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
     var aj = activeJourney();
     var list = feed.tab === "foryou" ? forYou() : followingFeed();
-    var html = '<div class="header-row"><div><div class="small muted">' + hi + (state.profile.name ? ", " + esc(state.profile.name) : "") + "</div><h1>Home</h1></div>" +
-      '<div style="display:flex;gap:8px;align-items:center">' + (isPro() ? "" : '<a class="go-pro" href="#/pro">Go Pro</a>') +
-      '<span class="streak" title="Day streak">🔥 ' + streak() + "</span></div></div>" + goalCard();
+    var html = '<div class="header-row"><div><div class="small muted">' + hi + (state.profile.name ? ", " + esc(state.profile.name) : "") + "</div><h1>Let's grow today</h1></div>" +
+      (isPro() ? "" : '<a class="go-pro" href="#/pro">Go Pro</a>') + "</div>" + buddyHero() + goalCard() + questsCard();
     if (aj) {
       var n = journeyDone(aj);
       html += '<button class="journey-strip" data-act="open-journey" data-id="' + aj.id + '"><span class="emo">' + aj.emoji + '</span><span class="grow"><span class="small muted">Continue journey · Day ' + (n + 1) + "/" + aj.days.length + "</span><br><b>" + esc(aj.days[n].title) + '</b></span><span>→</span></button>';
@@ -760,6 +956,7 @@
     }
     return '<div class="profile-head">' + avatar(m, 64) + '<div class="grow"><h1>' + esc(m.name) + (isPro() ? " " + proTag() : "") + '</h1><div class="small muted">@' + esc(m.handle) + " · " + state.following.length + " following · " +
       p.topics.map(function (t) { return topic(t).emoji; }).join(" ") + "</div></div></div>" +
+      '<a class="buddy-mini-card" href="#/buddy">' + buddySvg(64) + '<span class="grow"><b>' + esc(state.buddy.name) + " · " + BB.STAGES[buddyStage()].name + '</b><br><span class="small">Level ' + level() + " · 💎 " + state.sparks + " · wardrobe &amp; evolution</span></span><span>→</span></a>" +
       (isPro() ? "" : '<a class="pro-banner" href="#/pro"><span>🚀</span><span class="grow"><b>Try Pro free for 7 days</b><br><span class="small">Audio, all journeys, unlimited stashes</span></span><span>→</span></a>') +
       '<div class="stat-row"><div class="stat"><b>🔥 ' + streak() + '</b><span>day streak</span></div><div class="stat"><b>' + read + '</b><span>ideas read</span></div><div class="stat"><b>' + stashedTotal() + "</b><span>stashed</span></div></div>" +
       '<div class="plan-card"><h3>Last 7 days</h3><div class="bars">' + bars.map(function (b) { return "<div>" + (b.n || "") + '<span style="height:' + (b.n / max) * 80 + '%"></span>' + b.l + "</div>"; }).join("") + "</div></div>" +
@@ -781,6 +978,35 @@
       '<p class="small muted" style="text-align:center">Brightbits' + (API.online ? "" : " · your data stays on this device") + "</p>";
   }
 
+  function viewBuddy() {
+    var b = state.buddy, st = buddyStage(), nx = nextStage(), sk = streak(), L = level(), shownStage = Math.max(1, st);
+    var owned = function (id) { return b.owned.indexOf(id) >= 0; };
+    var html = '<div class="header-row"><button class="icon-btn" data-act="back" aria-label="Back">←</button><span class="chip-stat gem">💎 ' + state.sparks + "</span></div>" +
+      '<div class="buddy-stage"><button class="buddy-btn" data-act="buddy-tap" aria-label="Pat ' + esc(b.name) + '">' + buddySvg(200) + "</button>" +
+      "<h1>" + esc(b.name) + '<button class="rename" data-act="rename-buddy">Rename</button></h1><span class="stage-name">' + BB.STAGES[st].name + " · Level " + L + '</span><br><div class="bubble" id="buddy-bubble">' + esc(buddyLine()) + "</div></div>";
+    html += '<div class="next-evo">' + (nx
+      ? "<b>Next form: " + nx.name + '</b> <span class="small muted">at a ' + nx.days + "-day streak</span>" +
+        '<div class="qbar" style="margin:8px 0 4px"><i style="width:' + Math.min(100, (sk / nx.days) * 100) + '%"></i></div><span class="small muted">You\'re on day ' + sk + ". Forms you reach are yours to keep.</span>"
+      : "<b>Final form reached 👑</b><br><span class=\"small muted\">" + esc(b.name) + " is a Legend. Keep the streak glowing.</span>") + "</div>";
+    html += '<div class="section-title"><h2>Evolution path</h2></div><div class="evo-path">' + BB.STAGES.map(function (s) {
+      var locked = s.id > st;
+      return '<div class="evo-step ' + (s.id === st ? "current " : "") + (locked ? "locked" : "") + '">' + BB.svg({ stage: s.id, color: b.color, size: 76, mood: locked ? "happy" : "happy" }) +
+        "<b>" + s.name + "</b><small>" + (s.days ? "Day " + s.days : "Start") + "</small></div>";
+    }).join("") + "</div>";
+    html += '<div class="section-title"><h2>Colours</h2></div><div class="swatches">' + Object.keys(BB.COLORS).map(function (k) {
+      var c = BB.COLORS[k], free = !c.price, have = free || owned(k), lockedLvl = c.level && L < c.level;
+      return '<button class="swatch ' + (b.color === k ? "sel " : "") + (!have ? "locked" : "") + '" aria-label="' + c.name + (have ? "" : lockedLvl ? ", unlocks at level " + c.level : ", " + c.price + " sparks") + '" title="' + c.name + '" data-act="ward-color" data-id="' + k + '" style="background:radial-gradient(circle at 35% 30%,' + c.c[0] + "," + c.c[1] + " 60%," + c.c[2] + ')">' + (have ? "" : lockedLvl ? "Lv" + c.level : "💎") + "</button>";
+    }).join("") + "</div>";
+    html += '<div class="section-title"><h2>Wardrobe</h2><span class="small muted">Tap to wear</span></div><div class="wardrobe">' + BB.ITEMS.map(function (it) {
+      var have = owned(it.id), on = b.hat === it.id || b.neck === it.id || b.back === it.id, lockedLvl = L < it.level;
+      var o = { stage: shownStage, color: b.color, size: 76, mood: "happy" };
+      o[it.slot === "head" ? "hat" : it.slot] = it.id;
+      return '<button class="ward-item ' + (on ? "equipped " : "") + (lockedLvl ? "locked" : "") + '" data-act="ward-item" data-id="' + it.id + '">' + BB.svg(o) + "<span>" + it.name + '</span><span class="price">' + (on ? "Wearing" : have ? "Wear" : lockedLvl ? "🔒 Lv " + it.level : "💎 " + it.price) + "</span></button>";
+    }).join("") + "</div>";
+    html += '<div class="freeze-card"><span class="ice">❄️</span><span class="grow"><b>Streak freeze</b><br><span class="small">Covers a missed day automatically. You have ' + state.freezes + '/2.</span></span><button class="btn small mint" data-act="buy-freeze"' + (state.freezes >= 2 ? " disabled" : "") + ">💎 50</button></div>";
+    return html;
+  }
+
   function viewNotFound() {
     return '<div class="empty"><span class="big">🤷</span>That page doesn\'t exist.<br><br><a class="btn" href="#/home">Go home</a></div>';
   }
@@ -795,7 +1021,7 @@
       var todays = state.history[dayKey()] || [];
       for (var i = 0; i < list.length; i++) { if (todays.indexOf(list[i].id) < 0) { start = i; break; } }
     }
-    reader = { list: list, i: start, finished: false, onFinish: opts.onFinish, autoplay: false };
+    reader = { list: list, i: start, finished: false, onFinish: opts.onFinish, autoplay: false, xp0: state.xp, sparks0: state.sparks, quiz: null };
     renderReader();
   }
   function closeReader() { stopSpeak(); reader = null; var el = document.querySelector(".reader"); if (el) el.remove(); render(); }
@@ -803,13 +1029,16 @@
     var el = document.querySelector(".reader");
     if (!el) { el = document.createElement("div"); el.className = "reader"; document.body.appendChild(el); }
     var r = reader, bars = r.list.map(function (_, k) { return '<i class="' + (k <= r.i || r.finished ? "on" : "") + '"></i>'; }).join("");
-    var top = '<div class="reader-top"><button class="icon-btn" data-act="reader-close" aria-label="Close">✕</button><div class="reader-bars">' + bars + "</div></div>";
+    var top = '<div class="reader-top"><button class="icon-btn" data-act="reader-close" aria-label="Close">✕</button><div class="reader-bars">' + bars + "</div>" +
+      '<span class="mini-buddy">' + buddySvg(40, r.finished ? "excited" : "happy") + '</span><span class="xp-now">⚡' + (state.xp - r.xp0) + "</span></div>";
+    if (r.quiz) { renderQuiz(el, top); return; }
     if (r.finished) {
       var goalDone = todayCount() >= dailyGoal();
-      el.innerHTML = top + '<div class="reader-stage"><div class="reader-card celebrate"><div class="big">' + (r.doneMsg ? "🏁" : goalDone ? "🔥" : "🌟") + "</div><h2>" +
-        (r.doneMsg || (goalDone ? "Daily goal reached!" : "Session complete")) + '</h2><p class="body muted">' +
-        (goalDone ? "You're on a " + streak() + "-day streak. Small steps, every day — that's how it compounds." : "You read " + r.list.length + " ideas. Keep going to hit today's goal.") +
-        '</p></div></div><div class="reader-bottom"><button class="btn" data-act="reader-close">Done</button></div>';
+      el.innerHTML = top + '<div class="reader-stage"><div class="reader-card celebrate">' + buddySvg(150, "excited") + "<h2>" +
+        (r.doneMsg || (goalDone ? "Daily goal reached!" : "Session complete")) + '</h2><div class="session-rewards"><span class="chip-stat lvl">+' + (state.xp - r.xp0) + ' XP</span><span class="chip-stat gem">+' + (state.sparks - r.sparks0) + ' 💎</span><span class="chip-stat flame">🔥 ' + streak() + '</span></div><p class="body muted">' +
+        (goalDone ? state.buddy.name + " says: small steps, every day. That's how it compounds." : "You read " + r.list.length + " ideas. " + Math.max(0, dailyGoal() - todayCount()) + " more to hit today's goal.") +
+        "</p></div></div>" +
+        '<div class="reader-bottom">' + (r.list.length >= 2 && !r.quizDone ? '<button class="btn sun" data-act="quiz-start">🧠 Quick quiz</button>' : "") + '<button class="btn' + (r.list.length >= 2 && !r.quizDone ? " ghost" : "") + '" data-act="reader-close">Done</button></div>';
       return;
     }
     var it = r.list[r.i], t = topic(it.topic), src = source(it.source), c = ideaCurator(it);
@@ -825,6 +1054,29 @@
       '<button class="btn" data-act="reader-next">' + (r.i === r.list.length - 1 ? "Finish" : "Next") + " →</button></div>";
     swipe(document.getElementById("rcard"));
     if (r.autoplay) speak(it, function () { if (reader && reader.autoplay) readerStep(1); });
+  }
+  // Recall quiz: which idea said this?
+  function startQuiz() {
+    var pool = reader.list.slice();
+    var q = pool[Math.floor(Math.random() * pool.length)];
+    var others = pool.filter(function (x) { return x.id !== q.id; });
+    var extra = D.ideas.filter(function (x) { return x.id !== q.id && others.indexOf(x) < 0; });
+    while (others.length < 2) others.push(extra.splice(Math.floor(Math.random() * extra.length), 1)[0]);
+    var opts = [q].concat(others.sort(function () { return Math.random() - 0.5; }).slice(0, 2)).sort(function () { return Math.random() - 0.5; });
+    var firstSentence = (q.body.match(/^.*?[.!?](\s|$)/) || [q.body])[0].trim();
+    reader.quiz = { q: q, opts: opts, quote: firstSentence, answer: null };
+    renderReader();
+  }
+  function renderQuiz(el, top) {
+    var z = reader.quiz, answered = !!z.answer, right = z.answer === z.q.id;
+    var line = !answered ? "Which idea said this? 🤔" : right ? "Yes! You really remembered it! +15 XP, +10 💎" : "Close! It was “" + z.q.title + "”. You'll get the next one.";
+    el.innerHTML = top + '<div class="reader-stage"><div class="reader-card" style="--topic:' + topic(z.q.topic).color + '">' +
+      '<div style="display:flex;gap:10px;align-items:center">' + buddySvg(70, answered ? (right ? "excited" : "sad") : "happy") + '<div class="bubble" style="flex:1">' + esc(line) + "</div></div>" +
+      '<div class="quiz-q">“' + esc(z.quote) + '”</div><div class="quiz-opts">' + z.opts.map(function (o) {
+        var cls = answered ? (o.id === z.q.id ? "right" : o.id === z.answer ? "wrong" : "") : "";
+        return '<button class="quiz-opt ' + cls + '" data-act="quiz-answer" data-id="' + o.id + '"' + (answered ? " disabled" : "") + ">" + esc(o.title) + "</button>";
+      }).join("") + "</div></div></div>" +
+      '<div class="reader-bottom">' + (answered ? '<button class="btn" data-act="quiz-done">Continue</button>' : '<button class="btn ghost" data-act="quiz-done">Skip</button>') + "</div>";
   }
   function readerStep(d) {
     if (!reader) return;
@@ -895,10 +1147,12 @@
 
   // ---------- Router ----------
   function route() { return (location.hash.replace(/^#\/?/, "") || "home").split("/"); }
-  var observer = null;
+  var observer = null, readTimers = {};
   function render() {
     applyTheme();
     if (observer) { observer.disconnect(); observer = null; }
+    Object.keys(readTimers).forEach(function (k) { clearTimeout(readTimers[k]); });
+    readTimers = {};
     if (!state.onboarded || (API.online && !account)) {
       if (state.onboarded && ob.step === 0) ob.step = 12; // offline progress: offer to save it
       $tabbar.hidden = true;
@@ -921,13 +1175,24 @@
       case "create": html = viewCreate(); break;
       case "me": case "profile": html = viewMe(); break;
       case "pro": html = viewPro(); break;
+      case "buddy": html = viewBuddy(); break;
       default: html = viewNotFound();
     }
     $app.innerHTML = html;
-    var tab = { today: "home", source: "explore", journey: "explore", stash: "library", stashes: "library", profile: "me", u: "explore" }[r[0]] || r[0];
+    var tab = { today: "home", source: "explore", journey: "explore", stash: "library", stashes: "library", profile: "me", u: "explore", buddy: "me" }[r[0]] || r[0];
+    updateTabBuddy();
     $tabbar.querySelectorAll("a").forEach(function (a) { a.classList.toggle("active", a.dataset.tab === tab); });
     bindView(r[0]);
     if (r[0] === "pro") tickCountdown();
+  }
+  // The Me tab shows a tiny version of your buddy.
+  var tabBuddySig = "";
+  function updateTabBuddy() {
+    var b = state.buddy, sig = [buddyStage(), b.color, b.hat, b.neck, b.back].join("|");
+    if (sig === tabBuddySig) return;
+    tabBuddySig = sig;
+    var span = $tabbar.querySelector('[data-tab="me"] span');
+    if (span) { span.className = "tab-buddy"; span.innerHTML = buddySvg(34, "happy"); }
   }
   function rerenderKeepScroll() {
     var y = window.scrollY;
@@ -967,7 +1232,7 @@
     }
     if ((name === "home" || name === "today") && "IntersectionObserver" in window) {
       // Infinite scroll + count an idea as read once it's been on screen for a moment.
-      var timers = {};
+      var timers = readTimers;
       observer = new IntersectionObserver(function (entries) {
         entries.forEach(function (en) {
           var el = en.target;
@@ -998,10 +1263,11 @@
     var id = el && el.dataset.id, p = ob.draft;
     switch (name) {
       case "ob-next":
-        if (ob.step === 9) p.name = (document.getElementById("ob-name").value || "").trim();
+        if (ob.step === 9) { captureNameStep(); save(); }
         if (ob.step === 11) { act("ob-finish"); return; }
         ob.step++; renderOnboarding(); window.scrollTo(0, 0); break;
       case "ob-back": ob.step = Math.max(0, ob.step - 1); renderOnboarding(); break;
+      case "ob-color": captureNameStep(); state.buddy.color = id; renderOnboarding(); break;
       case "show-login": ob.step = "login"; renderOnboarding(); window.scrollTo(0, 0); break;
       case "ob-restart": ob = { step: 0, draft: null }; renderOnboarding(); break;
       case "pick": {
@@ -1083,6 +1349,69 @@
         break;
       }
       case "reader-next": readerStep(1); break;
+      case "quiz-start": startQuiz(); break;
+      case "quiz-answer": {
+        var z = reader.quiz;
+        if (!z || z.answer) break;
+        z.answer = id;
+        if (id === z.q.id) { bump("quiz"); gain(15, 10); BB.confetti(60); } else gain(5, 0);
+        save(); renderReader(); break;
+      }
+      case "quiz-done": reader.quiz = null; reader.quizDone = true; renderReader(); break;
+      case "celebrate-ok": {
+        var cr = document.getElementById("celebrate");
+        if (cr) cr.remove();
+        celebrations.shift();
+        if (celebrations.length) setTimeout(showCelebration, 200); else if (!reader) rerenderKeepScroll();
+        break;
+      }
+      case "claim-quest": {
+        var q = byId(QUESTS, id), qs = questState(q);
+        if (!qs.done || qs.claimed) break;
+        daily().claimed.push(id);
+        state.sparks += q.reward;
+        gain(10, 0, false);
+        xpPop("+" + q.reward + " 💎");
+        BB.confetti(70);
+        if (todaysQuests().every(function (x) { return questState(x).claimed; })) {
+          state.sparks += 30;
+          celebrate({ kicker: "Quests complete", title: "All 3 quests done!", text: state.buddy.name + " found a bonus chest: +30 💎", mood: "excited", cta: "Collect" });
+        }
+        save(); rerenderKeepScroll(); break;
+      }
+      case "buddy-tap": {
+        var btn = el;
+        btn.classList.remove("wiggle"); void btn.offsetWidth; btn.classList.add("wiggle");
+        var bub = document.getElementById("buddy-bubble");
+        if (bub) { bub.textContent = buddyLine(true); bub.style.animation = "none"; void bub.offsetWidth; bub.style.animation = ""; }
+        break;
+      }
+      case "rename-buddy":
+        askText("Rename your buddy", state.buddy.name, "Buddy name", "Save", function (v) { state.buddy.name = v.slice(0, 16); save(); render(); });
+        break;
+      case "ward-color": {
+        var c = BB.COLORS[id], have = !c.price || state.buddy.owned.indexOf(id) >= 0;
+        if (!have) {
+          if (c.level && level() < c.level) { toast("🔒 " + c.name + " unlocks at level " + c.level); break; }
+          if (state.sparks < c.price) { toast("You need " + (c.price - state.sparks) + " more 💎"); break; }
+          state.sparks -= c.price; state.buddy.owned.push(id); BB.confetti(60); toast("Unlocked " + c.name + "!");
+        }
+        state.buddy.color = id; tabBuddySig = ""; save(); rerenderKeepScroll(); break;
+      }
+      case "ward-item": {
+        var it = byId(BB.ITEMS, id), slot = it.slot === "head" ? "hat" : it.slot;
+        if (state.buddy.owned.indexOf(id) < 0) {
+          if (level() < it.level) { toast("🔒 " + it.name + " unlocks at level " + it.level); break; }
+          if (state.sparks < it.price) { toast("You need " + (it.price - state.sparks) + " more 💎"); break; }
+          state.sparks -= it.price; state.buddy.owned.push(id); BB.confetti(60); toast(it.emoji + " " + it.name + " is yours!");
+          state.buddy[slot] = id;
+        } else state.buddy[slot] = state.buddy[slot] === id ? null : id;
+        tabBuddySig = ""; save(); rerenderKeepScroll(); break;
+      }
+      case "buy-freeze":
+        if (state.freezes >= 2) break;
+        if (state.sparks < 50) { toast("You need " + (50 - state.sparks) + " more 💎"); break; }
+        state.sparks -= 50; state.freezes++; save(); toast("❄️ Streak freeze ready"); rerenderKeepScroll(); break;
       case "reader-prev": readerStep(-1); break;
       case "reader-close": closeReader(); break;
       case "reader-listen":
@@ -1115,7 +1444,7 @@
         var s = byId(state.stashes, el.dataset.stash);
         var k2 = s.ideaIds.indexOf(id);
         if (k2 < 0 && !isPro() && stashedTotal() >= FREE_SAVE_LIMIT) { closeSheet(); requirePro("Save unlimited ideas"); return; }
-        if (k2 >= 0) s.ideaIds.splice(k2, 1); else s.ideaIds.push(id);
+        if (k2 >= 0) s.ideaIds.splice(k2, 1); else { s.ideaIds.push(id); bump("stash"); gain(5, 1); }
         save(); checkBadges(); toast(k2 >= 0 ? "Removed from " + s.name : "Saved to " + s.name);
         stashSheet(id); rerenderKeepScroll(); break;
       }
@@ -1213,6 +1542,11 @@
     act(name, el);
   });
   document.addEventListener("keydown", function (e) {
+    if (document.getElementById("celebrate")) {
+      if (e.key === "Escape") act("celebrate-ok");
+      return;
+    }
+    if (reader && reader.quiz) return;
     if (reader) {
       if (e.key === "ArrowRight" || e.key === " ") { e.preventDefault(); readerStep(1); }
       else if (e.key === "ArrowLeft") readerStep(-1);
@@ -1245,6 +1579,7 @@
   }).then(function () {
     if (account) handleCheckoutReturn();
     checkBadges();
+    if (state.onboarded) { daily(); applyFreezes(); checkEvolution(); checkLevel(); }
     render();
   });
 })();
